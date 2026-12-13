@@ -144,20 +144,21 @@ const compoundSchema = z.object({
   MolecularWeight: z.string().regex(/^\d+(?:\.\d+)?$/).max(20).optional().catch(undefined),
   ConnectivitySMILES: z.string().min(1).max(360).optional().catch(undefined),
 });
-type Compound = z.infer<typeof compoundSchema>;
-type Citation = Pick<Evidence, "source" | "kind" | "title" | "url" | "excerpt">;
+export type Compound = z.infer<typeof compoundSchema>;
+export type Citation = Pick<Evidence, "source" | "kind" | "title" | "url" | "excerpt">;
 
-class SourceFailure extends Error {
+export class SourceFailure extends Error {
   constructor(readonly code: string, readonly httpStatus?: number) {
     super(code);
   }
 }
 
-async function retrieve(url: string, maxBytes: number) {
-  const signal = AbortSignal.timeout(8_000);
-  const response = await fetch(url, { redirect: "manual", signal }).catch(() => {
+export async function retrieve(url: string, maxBytes: number, signal = AbortSignal.timeout(8_000),
+  observe?: (response: Response) => void, headers?: Record<string, string>) {
+  const response = await fetch(url, { redirect: "manual", signal, ...(headers && { headers }) }).catch(() => {
     throw new SourceFailure(signal.aborted ? "TIMEOUT" : "NETWORK_ERROR");
   });
+  observe?.(response);
   if (!response.ok) void response.body?.cancel().catch(() => {});
   if (response.status === 404) {
     return null;
@@ -186,9 +187,9 @@ function molecularFormula(value: string) {
   return JSON.stringify([...elements].sort(([a], [b]) => a.localeCompare(b)));
 }
 
-async function compounds(namespace: "name" | "fastformula", identifier: string) {
+async function compounds(namespace: "name" | "fastformula", identifier: string, read = retrieve) {
   const query = namespace === "fastformula" ? "?MaxRecords=3" : "";
-  const data = await retrieve(
+  const data = await read(
     pubchem + "/rest/pug/compound/" + namespace + "/" + encodeURIComponent(identifier)
       + "/property/Title,MolecularFormula,MolecularWeight,ConnectivitySMILES/JSON" + query, 128 * 1024,
   );
@@ -197,15 +198,15 @@ async function compounds(namespace: "name" | "fastformula", identifier: string) 
     .parse(JSON.parse(data)).PropertyTable.Properties.slice(0, 3);
 }
 
-async function identityOf(solution: Solution) {
+export async function identityOf(solution: Solution, read = retrieve) {
   const formula = molecularFormula(solution.formula);
   const name = chemicalText(solution.name);
   const cas = solution.cas === unknown && name !== unknown && validCas(name)
     ? name : solution.cas;
   const usableName = name !== unknown && name !== cas;
   const embeddedFormula = usableName ? molecularFormula(name) : null;
-  const byCas = cas === unknown ? [] : await compounds("name", cas);
-  const byName = usableName && !embeddedFormula ? await compounds("name", name) : [];
+  const byCas = cas === unknown ? [] : await compounds("name", cas, read);
+  const byName = usableName && !embeddedFormula ? await compounds("name", name, read) : [];
   const candidates = byCas.length ? byCas : byName;
   const formulaText = formula ? chemicalText(solution.formula) : embeddedFormula ? name : undefined;
   const targetFormula = formula ?? embeddedFormula;
@@ -221,7 +222,7 @@ async function identityOf(solution: Solution) {
     conflict ||= matches.length === 0;
     if (matches.length) records = matches;
   }
-  if (!candidates.length && formulaText) records = await compounds("fastformula", formulaText);
+  if (!candidates.length && formulaText) records = await compounds("fastformula", formulaText, read);
   if (conflict) records = [...new Map([...byCas, ...byName].map((record) => [record.CID, record])).values()];
   const unverified = (cas !== unknown && !byCas.length)
     || (usableName && !embeddedFormula && !byName.length)
@@ -245,8 +246,8 @@ const incompatibilityHeadings = new Set([
   "Reactivity Profile", "Hazardous Reactivities and Incompatibilities",
 ]);
 
-async function pubchemSafety(record: Compound): Promise<Citation[]> {
-  const data = await retrieve(
+export async function pubchemSafety(record: Compound, read = retrieve): Promise<Citation[]> {
+  const data = await read(
     pubchem + "/rest/pug_view/data/compound/" + record.CID + "/JSON?heading=Safety%20and%20Hazards",
     1024 * 1024,
   );
@@ -305,8 +306,8 @@ function indexEntries(html: string) {
   return items;
 }
 
-async function compoundCas(cid: number) {
-  const data = await retrieve(pubchem + "/rest/pug_view/data/compound/" + cid + "/JSON?heading=CAS", 128 * 1024);
+export async function compoundCas(cid: number, read = retrieve) {
+  const data = await read(pubchem + "/rest/pug_view/data/compound/" + cid + "/JSON?heading=CAS", 128 * 1024);
   if (!data) return unknown;
   const schema = z.object({
     Record: z.object({ RecordNumber: z.literal(cid), Section: z.array(z.unknown()) }),
@@ -345,9 +346,9 @@ function nioshCitation(title: string, url: string, heading: string, value: strin
   }
 }
 
-async function nioshProfile(cas: string, { page, title }: { page: string; title: string }): Promise<Citation[]> {
+async function nioshProfile(cas: string, { page, title }: { page: string; title: string }, read = retrieve): Promise<Citation[]> {
   const url = cdc + page;
-  const html = await retrieve(url, 768 * 1024);
+  const html = await read(url, 768 * 1024);
   if (html === null) throw new SourceFailure("HTTP_ERROR", 404);
 
   const fields = new Map<string, string>();
@@ -366,9 +367,17 @@ async function nioshProfile(cas: string, { page, title }: { page: string; title:
   return evidence;
 }
 
-async function nioshDeposits({ CID, Title }: Compound): Promise<Citation[]> {
+export async function directNiosh(cas: string, read = retrieve) {
+  const html = await read(cdc + "npgdcas.html", 1024 * 1024);
+  if (!html) throw new SourceFailure("HTTP_ERROR", 404);
+  const rows = indexEntries(html).get(cas) ?? [];
+  const matches = [...new Map(rows.map(row => [row.page, row])).values()];
+  return matches.length === 1 ? nioshProfile(cas, matches[0], read) : [];
+}
+
+export async function nioshDeposits({ CID, Title }: Compound, read = retrieve): Promise<Citation[]> {
   // PubChem publishes annotations deposited by NIOSH and identifies their original references.
-  const data = await retrieve(pubchem + "/rest/pug_view/data/compound/" + CID + "/JSON", 4 * 1024 * 1024);
+  const data = await read(pubchem + "/rest/pug_view/data/compound/" + CID + "/JSON", 4 * 1024 * 1024);
   if (data === null) return [];
   const schema = z.object({ Record: z.object({
     RecordNumber: z.literal(CID),

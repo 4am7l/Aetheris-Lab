@@ -1,5 +1,7 @@
 # Phase 1 — private assessment planning
 
+This page describes the local Phase 1 mode. See [Phase 2 scientific tool calling](scientific-tool-calling.md) for the separately enabled native path and its budgets.
+
 This is an isolated Worker module for assessment preparation. There is no public route, cron integration, new binding, migration or persisted agent state. The scheduled assessment still runs through `worker/orchestrator.ts`. Import `runAgent` from `worker/agent/controller.ts` in a trusted internal caller. Without an explicit third argument `{ enabled: true }` it returns null before parsing input or calling a provider. Never populate options from request data.
 
 ## Lifecycle

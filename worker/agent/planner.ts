@@ -7,7 +7,14 @@ import { AgentError, capabilities, eligible, planSchema, type AgentGoal, type Ag
 export interface AgentContext {
   goal: AgentGoal;
   budget: AgentBudget;
+  native?: boolean;
+  requestBytes?: number;
 }
+export const researchSchema = z.strictObject({
+  a: z.enum(["none", "pubchem", "occupational"]),
+  b: z.enum(["none", "pubchem", "occupational"]),
+});
+export const nativePlan = planSchema.extend({ research: researchSchema });
 export type AgentPlanner = (context: AgentContext, signal: AbortSignal) =>
   Promise<{ plan: unknown; tokens: number }>;
 
@@ -23,26 +30,29 @@ const instructions = [
 ].join(" ");
 
 export function geminiPlanner(config: AIConfig): AgentPlanner {
-  return async ({ goal, budget }, signal) => {
+  return async ({ goal, budget, native, requestBytes }, signal) => {
     const key = config.AGENT_API_KEY?.trim();
     if (!key || (config.AI_PROVIDER && config.AI_PROVIDER !== "gemini")
       || (config.AI_MODEL && config.AI_MODEL !== defaultGeminiModel)) throw new GeminiFailure("AI_CONFIGURATION");
-    const { $schema, ...schema } = z.toJSONSchema(planSchema);
+    const { $schema, ...schema } = z.toJSONSchema(native ? nativePlan : planSchema);
     void $schema;
-    const response = await fetch(
-      "https://generativelanguage.googleapis.com/v1beta/models/" + defaultGeminiModel + ":generateContent",
-      {
-        method: "POST", redirect: "manual", signal,
-        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: instructions }] },
+    const body = JSON.stringify({
+          systemInstruction: { parts: [{ text: instructions + (native
+            ? " Choose research per side after inspection. Use none for insufficient identifiers, pubchem for identity and optional hazards, occupational to also allow CDC NIOSH. Research requires identity lookup."
+            : "") }] },
           contents: [{ role: "user", parts: [{ text: JSON.stringify({ goal, capabilities, sides: eligible(goal), budget }) }] }],
           generationConfig: {
             candidateCount: 1, thinkingConfig: { thinkingLevel: "LOW", includeThoughts: false },
             maxOutputTokens: Math.min(2048, budget.tokens), responseMimeType: "application/json",
             responseJsonSchema: schema,
           },
-        }),
+    });
+    if (requestBytes && new TextEncoder().encode(body).length > requestBytes) throw new AgentError("BUDGET");
+    const response = await fetch(
+      "https://generativelanguage.googleapis.com/v1beta/models/" + defaultGeminiModel + ":generateContent",
+      {
+        method: "POST", redirect: "manual", signal, body,
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
       },
     );
     if (!response.ok) {

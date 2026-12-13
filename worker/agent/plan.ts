@@ -9,7 +9,8 @@ export const limits = {
 };
 export type AgentBudget = typeof limits;
 export class AgentError extends Error {
-  constructor(readonly code: "INVALID_PLAN" | "BUDGET" | "STEP_FAILED" | "INVALID_INPUT" | "USAGE_MISSING") {
+  constructor(readonly code: "INVALID_PLAN" | "BUDGET" | "STEP_FAILED" | "INVALID_INPUT" | "USAGE_MISSING"
+    | "UNAUTHORIZED" | "INVALID_CALL" | "REPLAN_REQUIRED" | "INVALID_RESULT") {
     super(code);
   }
 }

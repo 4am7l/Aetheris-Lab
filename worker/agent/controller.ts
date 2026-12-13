@@ -1,7 +1,10 @@
 import { publicInputSchema } from "../../src/domain";
 import type { AIConfig } from "../ai";
 import { GeminiFailure, type GeminiFailureCode } from "../gemini";
-import { geminiPlanner, type AgentPlanner } from "./planner";
+import { nativeLoop, type Research } from "./native";
+import { nativeLimits, type NativeBudget, type Permission, type Receipt } from "./tools";
+import type { Evidence } from "../../src/review";
+import { geminiPlanner, nativePlan, type AgentPlanner } from "./planner";
 import {
   AgentError, executeStep, goalFor, limits, nextStep, validatePlan,
   type AgentBudget, type AgentPlan, type AgentStep,
@@ -17,6 +20,9 @@ export type AgentEvent =
 
 export interface AgentExecutionState {
   phase: Phase;
+  receipts: Receipt[];
+  evidence: Evidence[];
+  research?: Research;
   plan?: AgentPlan;
   results: { step: AgentStep; value: ReturnType<typeof executeStep> }[];
   events: AgentEvent[];
@@ -28,6 +34,7 @@ export interface AgentExecutionState {
 
 interface Options {
   enabled?: boolean;
+  native?: { permissions: Permission[]; limits?: Partial<NativeBudget> };
   budget?: Partial<AgentBudget>;
   leaseUntil?: number;
   planner?: AgentPlanner;
@@ -37,10 +44,12 @@ interface Options {
 // Internal only. No queue claim, persistent writes, publication or approval transition.
 export async function runAgent(raw: unknown, config: AIConfig, options: Options = {}): Promise<AgentExecutionState | null> {
   if (options.enabled !== true) return null;
-  const state: AgentExecutionState = { phase: "received", results: [], events: [], calls: 0, tokens: 0, failures: 0 };
+  const state: AgentExecutionState = { phase: "received", receipts: [], evidence: [], results: [], events: [], calls: 0, tokens: 0, failures: 0 };
   const emit = (event: AgentEvent) => state.events.push(event);
   const started = Date.now();
-  const budget = { ...limits, ...options.budget };
+  const native = options.native;
+  const ceiling = native ? { ...limits, ...nativeLimits } : limits;
+  const budget = { ...ceiling, ...options.budget, ...native?.limits };
   const deadline = Math.min(started + budget.durationMs, (options.leaseUntil ?? Infinity) - 15_000);
   function checkTime() {
     if (!(Date.now() < deadline)) throw new AgentError("BUDGET");
@@ -52,8 +61,8 @@ export async function runAgent(raw: unknown, config: AIConfig, options: Options 
     if (!input.success) throw new AgentError("INVALID_INPUT");
     const goal = goalFor(input.data);
     emit({ type: "goal_received" });
-    for (const key of Object.keys(limits) as (keyof AgentBudget)[]) {
-      if (!Number.isSafeInteger(budget[key]) || budget[key] < 1 || budget[key] > limits[key]) {
+    for (const key of Object.keys(ceiling) as (keyof AgentBudget)[]) {
+      if (!Number.isSafeInteger(budget[key]) || budget[key] < 1 || budget[key] > ceiling[key]) {
         throw new AgentError("BUDGET");
       }
     }
@@ -65,19 +74,26 @@ export async function runAgent(raw: unknown, config: AIConfig, options: Options 
       timer = setTimeout(() => {
         reject(new GeminiFailure("AI_TIMEOUT"));
         abort.abort();
-      }, deadline - Date.now());
+      }, Math.min(deadline - Date.now(), 30_000));
     });
     const planner = options.planner ?? geminiPlanner(config);
     state.calls++;
-    const response = await Promise.race([planner({ goal, budget }, abort.signal), timeout]);
+    const response = await Promise.race([planner({ goal, budget, native: Boolean(native),
+      requestBytes: native ? (budget as NativeBudget).requestBytes : undefined }, abort.signal), timeout]);
     checkTime();
+    if (timer !== undefined) clearTimeout(timer);
     state.tokens = response.tokens;
     emit({ type: "plan_generated" });
     if (!Number.isSafeInteger(state.tokens) || state.tokens < 1 || state.tokens > budget.tokens) {
       throw new AgentError("BUDGET");
     }
     try {
-      state.plan = validatePlan(response.plan, goal, budget);
+      if (native) {
+        const parsed = nativePlan.safeParse(response.plan);
+        if (!parsed.success) throw new AgentError("INVALID_PLAN");
+        state.research = parsed.data.research;
+        state.plan = validatePlan({ steps: parsed.data.steps }, goal, budget);
+      } else state.plan = validatePlan(response.plan, goal, budget);
     } catch (error) {
       emit({ type: "plan_rejected" });
       throw error;
@@ -87,7 +103,10 @@ export async function runAgent(raw: unknown, config: AIConfig, options: Options 
     const done = new Set<string>();
     const execute = options.execute ?? executeStep;
     state.phase = "executing";
-    for (let i = 0; i < state.plan.steps.length; i++) {
+    if (native && state.research) {
+      await nativeLoop(config, input.data, goal, state.plan, state.research, state, budget as NativeBudget,
+        new Set(native.permissions), done, deadline);
+    } else for (let i = 0; i < state.plan.steps.length; i++) {
       checkTime();
       const step = nextStep(state.plan, done);
       if (typeof step === "string") throw new AgentError("INVALID_PLAN");

@@ -5,6 +5,10 @@ import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } f
 import { Link, MemoryRouter, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "./App";
+// Warm the real lazy modules before timing route transitions in jsdom.
+// React.lazy, Suspense, authentication and query loading still run on navigation.
+import "../../src/impact/Workspace";
+import "../../src/impact/Operation";
 import { blankSolution } from "../../src/domain";
 import type { AdminRequestDetail } from "../../src/review";
 import { adminText } from "./i18n";
@@ -181,14 +185,22 @@ it("reviews independent declarations and submits corrected bilingual scientific 
   fireEvent.click(screen.getByLabelText(adminText("language", "ar")));
 
   fireEvent.click(screen.getByRole("button", { name: adminText("copyScientificSections") }));
-  const field = screen.getByRole("textbox", { name: /Overall chemical safety assessment · English/ });
+  // Avoid recomputing accessible names for every multiline field after each edit.
+  // Locate the labelled textarea first, then verify its role, visibility and accessible name.
+  function reviewTextbox(name: string | RegExp) {
+    const control = screen.getByLabelText(name, {
+      selector: "textarea", normalizer: value => value.replace(/\s*\*\s*$/, "").trim(),
+    });
+    return within(control.parentElement!).getByRole("textbox", { name });
+  }
+  const field = reviewTextbox(/Overall chemical safety assessment · English/);
   expect((field as HTMLInputElement).value).toContain("indeterminate");
   fireEvent.change(field, { target: { value: "Safety classification remains indeterminate after review." } });
-  const arabic = screen.getByRole("textbox", { name: /Overall chemical safety assessment · العربية/ });
+  const arabic = reviewTextbox(/Overall chemical safety assessment · العربية/);
   expect(arabic.getAttribute("dir")).toBe("rtl");
   fireEvent.change(arabic, { target: { value: "ظل تصنيف السلامة غير محسوم بعد المراجعة." } });
   for (const key of ["reviewerNotes", "documentedConditions", "storageAssessment", "containerAssessment", "limitations"] as const) {
-    fireEvent.change(screen.getByRole("textbox", { name: adminText(key) }), { target: { value: "Reviewer assessment." } });
+    fireEvent.change(reviewTextbox(adminText(key)), { target: { value: "Reviewer assessment." } });
   }
   const citations = screen.getByRole("group", { name: adminText("evidenceSelection") });
   fireEvent.click(within(citations).getByRole("checkbox", { name: /A · Reference substance/ }));
@@ -264,19 +276,32 @@ function mockManagement() {
 it("archives a selected record and restores it from the archived view", async () => {
   const changes = mockManagement();
   mount();
-  await screen.findByRole("link", { name: /first chemical/ });
-  fireEvent.click(screen.getByRole("button", { name: "Manage records" }));
-  fireEvent.click(screen.getByRole("checkbox", { name: "Select request first" }));
-  fireEvent.click(screen.getByRole("button", { name: "Archive" }));
-  await waitFor(() => expect(screen.queryByRole("link", { name: /first chemical/ })).toBeNull());
-  await screen.findByRole("link", { name: /second chemical/ });
-  fireEvent.click(screen.getByRole("button", { name: "Archived requests" }));
-  await screen.findByRole("link", { name: /first chemical/ });
-  fireEvent.click(screen.getByRole("checkbox", { name: "Select request first" }));
-  fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+  // Wait for the row text before resolving its accessible link. Avoid repeatedly
+  // computing names across the entire queue while a refetch is pending.
+  async function row(name: RegExp) {
+    const label = await screen.findByText(name);
+    const entry = within(label.closest("a")!.parentElement!);
+    expect(entry.getByRole("link", { name })).toBeTruthy();
+    return entry;
+  }
+  function clickButton(name: string) {
+    const button = screen.getByText(name, { selector: "button" });
+    fireEvent.click(within(button.parentElement!).getByRole("button", { name }));
+  }
+  const active = await row(/first chemical/);
+  clickButton("Manage records");
+  fireEvent.click(active.getByRole("checkbox", { name: "Select request first" }));
+  clickButton("Archive");
+  await waitFor(() => expect(screen.queryByText(/first chemical/)).toBeNull());
+  expect(screen.queryByRole("link", { name: /first chemical/ })).toBeNull();
+  await row(/second chemical/);
+  clickButton("Archived requests");
+  const archived = await row(/first chemical/);
+  fireEvent.click(archived.getByRole("checkbox", { name: "Select request first" }));
+  clickButton("Restore");
   await screen.findByText("No requests match this filter.");
-  fireEvent.click(screen.getByRole("button", { name: "Active requests" }));
-  await screen.findByRole("link", { name: /first chemical/ });
+  clickButton("Active requests");
+  await row(/first chemical/);
   expect(changes).toEqual([{ action: "archive", ids: ["first"] }, { action: "restore", ids: ["first"] }]);
 });
 
