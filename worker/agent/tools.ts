@@ -11,6 +11,7 @@ export const nativeLimits = {
   calls: 10, functions: 15, external: 14, repeats: 1, toolMs: 16_000,
   durationMs: 180_000, requestBytes: 65_536, bytes: 32_768, tokens: 48_000,
   outputTokens: 1024, failures: 2, resultBytes: 4096,
+  revisions: 2, replanCalls: 2, revisionBytes: 16_384,
 };
 export type NativeBudget = typeof nativeLimits;
 export type Side = "a" | "b";
@@ -70,6 +71,7 @@ export interface ScienceSession {
   results: { step: AgentStep; value: ReturnType<typeof executeStep> }[];
   requests: number;
   responses: Map<string, { body: string | null; status: number }>;
+  failedQueries?: Set<string>;
 }
 interface Context {
   session: ScienceSession;
@@ -190,6 +192,7 @@ export function sourceReader(session: ScienceSession, receipt: Receipt, signal: 
       receipt.exchanges.push({ ...entry, status: saved.status });
       return saved.body;
     }
+    if (session.failedQueries?.has(url)) throw new AgentError("NO_PROGRESS");
     if (session.requests >= session.budget.external) throw new AgentError("BUDGET");
     signal.throwIfAborted();
     session.requests++;
@@ -207,6 +210,7 @@ export function sourceReader(session: ScienceSession, receipt: Receipt, signal: 
       if (entry.status) session.responses.set(url, { body, status: entry.status });
       return body;
     } catch (error) {
+      session.failedQueries?.add(url);
       if (entry.status === 429) throw new SourceFailure("RATE_LIMITED", 429);
       throw error;
     } finally {

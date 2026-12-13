@@ -2,6 +2,7 @@ import { publicInputSchema } from "../../src/domain";
 import type { AIConfig } from "../ai";
 import { GeminiFailure, type GeminiFailureCode } from "../gemini";
 import { nativeLoop, type Research } from "./native";
+import type { Limitation, Revision } from "./replanner";
 import { nativeLimits, type NativeBudget, type Permission, type Receipt } from "./tools";
 import type { Evidence } from "../../src/review";
 import { geminiPlanner, nativePlan, type AgentPlanner } from "./planner";
@@ -11,14 +12,24 @@ import {
 } from "./plan";
 
 type Failure = AgentError["code"] | GeminiFailureCode;
-type Phase = "received" | "planning" | "plan_validated" | "executing" | "validating"
+type Phase = "received" | "planning" | "plan_validated" | "executing" | "evaluating" | "replanning" | "validating"
   | "awaiting_human_review" | "failed" | "completed";
 export type AgentEvent =
+  | { type: "evaluation_started" | "replanning_started" | "revision_generated" | "revision_validated"
+      | "revision_rejected" | "plan_revised" | "execution_resumed" | "replanning_budget_exhausted" }
+  | { type: "evidence_gap"; receipt: string }
+  | { type: "replanning_requested"; receipt: string; trigger: Revision["trigger"] }
   | { type: "goal_received" | "planning_started" | "plan_generated" | "plan_validated" | "plan_rejected"
       | "budget_exhausted" | "scientific_validation_required" | "human_review_required" | "execution_terminated" }
   | { type: "step_started" | "step_completed" | "step_failed"; id: AgentStep["id"] };
 
 export interface AgentExecutionState {
+  initial?: { plan: AgentPlan; research: Research };
+  revisions: Revision[];
+  limitations: Limitation[];
+  assessment?: "unresolved" | "pending_validation";
+  replanCalls: number;
+  functionCalls: number;
   phase: Phase;
   receipts: Receipt[];
   evidence: Evidence[];
@@ -34,7 +45,7 @@ export interface AgentExecutionState {
 
 interface Options {
   enabled?: boolean;
-  native?: { permissions: Permission[]; limits?: Partial<NativeBudget> };
+  native?: { permissions: Permission[]; limits?: Partial<NativeBudget>; replanning?: boolean };
   budget?: Partial<AgentBudget>;
   leaseUntil?: number;
   planner?: AgentPlanner;
@@ -44,7 +55,10 @@ interface Options {
 // Internal only. No queue claim, persistent writes, publication or approval transition.
 export async function runAgent(raw: unknown, config: AIConfig, options: Options = {}): Promise<AgentExecutionState | null> {
   if (options.enabled !== true) return null;
-  const state: AgentExecutionState = { phase: "received", receipts: [], evidence: [], results: [], events: [], calls: 0, tokens: 0, failures: 0 };
+  const state: AgentExecutionState = {
+    phase: "received", receipts: [], evidence: [], results: [], events: [], calls: 0, tokens: 0, failures: 0,
+    revisions: [], limitations: [], replanCalls: 0, functionCalls: 0,
+  };
   const emit = (event: AgentEvent) => state.events.push(event);
   const started = Date.now();
   const native = options.native;
@@ -91,6 +105,12 @@ export async function runAgent(raw: unknown, config: AIConfig, options: Options 
       if (native) {
         const parsed = nativePlan.safeParse(response.plan);
         if (!parsed.success) throw new AgentError("INVALID_PLAN");
+        if (native.replanning && (!native.permissions.includes("local") ||
+          Object.values(parsed.data.research).some(scope =>
+            (scope !== "none" && !native.permissions.includes("pubchem")) ||
+            (scope === "occupational" && !native.permissions.includes("cdc"))))) {
+          throw new AgentError("UNAUTHORIZED");
+        }
         state.research = parsed.data.research;
         state.plan = validatePlan({ steps: parsed.data.steps }, goal, budget);
       } else state.plan = validatePlan(response.plan, goal, budget);
@@ -104,8 +124,9 @@ export async function runAgent(raw: unknown, config: AIConfig, options: Options 
     const execute = options.execute ?? executeStep;
     state.phase = "executing";
     if (native && state.research) {
+      state.initial = { plan: state.plan, research: state.research };
       await nativeLoop(config, input.data, goal, state.plan, state.research, state, budget as NativeBudget,
-        new Set(native.permissions), done, deadline);
+        new Set(native.permissions), done, deadline, native.replanning === true);
     } else for (let i = 0; i < state.plan.steps.length; i++) {
       checkTime();
       const step = nextStep(state.plan, done);
@@ -127,9 +148,11 @@ export async function runAgent(raw: unknown, config: AIConfig, options: Options 
     emit({ type: "scientific_validation_required" });
     checkTime();
     if (nextStep(state.plan, done) !== "review") throw new AgentError("INVALID_PLAN");
+    if (native?.replanning) state.assessment = state.limitations.length ? "unresolved" : "pending_validation";
     state.phase = "awaiting_human_review";
     emit({ type: "human_review_required" });
   } catch (error) {
+    if (native?.replanning) state.assessment = "unresolved";
     state.phase = "failed";
     state.failure = error instanceof AgentError || error instanceof GeminiFailure ? error.code
       : error instanceof Error && error.name === "TimeoutError" ? "AI_TIMEOUT" : "AI_UNAVAILABLE";

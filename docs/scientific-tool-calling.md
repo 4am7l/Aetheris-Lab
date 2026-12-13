@@ -54,4 +54,4 @@ An initial default Node CDC request received 403. A subsequent request identifyi
 
 Run `npm test -- src/native-agent.test.ts` for Phase 2. Run `npm test` for regressions. The admin navigation tests preload the two real lazy modules to avoid charging cold module transforms against asynchronous DOM queries. The review test scopes role checks to labelled controls. The archive test waits for updated row text before resolving accessible links and buttons. Suspense, StrictMode, fetch, route changes, assertions and timeouts remain active. Test timing still depends on host load.
 
-Phase 3 can consume REPLAN_REQUIRED, remaining budgets and validated observations to propose a revision. Recheck all dependencies and permissions before dispatch. Preserve evidence ownership and the same approval boundary. No revision loop or Phase 4 storage is implemented.
+See [Phase 3 dynamic replanning](dynamic-replanning.md) for the separate opt-in revision path. The behavior above applies when replanning is disabled.

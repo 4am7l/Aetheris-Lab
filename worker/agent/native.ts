@@ -6,10 +6,11 @@ import { parseJson, readBytes } from "../http";
 import { SourceFailure } from "../sources";
 import type { AgentExecutionState } from "./controller";
 import { AgentError, type AgentGoal, type AgentPlan, type AgentStep } from "./plan";
+import { evaluate, expansion, observations, recoverable, revise, type Gap, type Revision } from "./replanner";
 import type { researchSchema } from "./planner";
 import {
   registry, sourceReader, type NativeBudget, type Permission, type Receipt,
-  type ScienceSession, type ToolName,
+  type ScienceSession, type ToolName, type Side,
 } from "./tools";
 
 export type Research = z.infer<typeof researchSchema>;
@@ -71,24 +72,29 @@ function offers(plan: AgentPlan, research: Research, done: Set<string>, session:
   return available.filter(item => session.permissions.has(registry[item.name].permission));
 }
 
-function declarations(available: Offer[]) {
-  return [...new Set(available.map(o => o.name))].map(name => ({
+function declarations(available: Offer[], expand: Side[]) {
+  const tools = [...new Set(available.map(o => o.name))].map(name => ({
     name, description: registry[name].purpose + ". " + registry[name].limitation,
     parameters: { type: "OBJECT", required: ["input"], properties: {
       input: { type: "STRING", enum: available.filter(o => o.name === name).map(o => o.input) },
     } },
   }));
+  if (!expand.length) return tools;
+  return [...tools, {
+    name: "requestResearch", description: "Request review of additional research for one inspected side. Call alone.",
+    parameters: { type: "OBJECT", required: ["input"], properties: { input: { type: "STRING", enum: expand } } },
+  }];
 }
 
 async function turn(config: AIConfig, contents: unknown[], available: Offer[], state: AgentExecutionState,
-  budget: NativeBudget, signal: AbortSignal) {
+  budget: NativeBudget, signal: AbortSignal, expand: Side[]) {
   const token = config.AGENT_API_KEY?.trim();
   if (!token || (config.AI_MODEL && config.AI_MODEL !== defaultGeminiModel)
     || (config.AI_PROVIDER && config.AI_PROVIDER !== "gemini")) throw new GeminiFailure("AI_CONFIGURATION");
   if (state.calls >= budget.calls || state.tokens >= budget.tokens) throw new AgentError("BUDGET");
   const body = JSON.stringify({
     contents, systemInstruction: { parts: [{ text: instructions }] },
-    tools: [{ functionDeclarations: declarations(available) }],
+    tools: [{ functionDeclarations: declarations(available, expand) }],
     toolConfig: { functionCallingConfig: { mode: "ANY" } },
     generationConfig: { candidateCount: 1, thinkingConfig: { thinkingLevel: "LOW", includeThoughts: false },
       maxOutputTokens: Math.min(budget.outputTokens, budget.tokens - state.tokens) },
@@ -110,6 +116,7 @@ async function turn(config: AIConfig, contents: unknown[], available: Offer[], s
   const parsed = reply.safeParse(parseJson(bytes));
   if (!parsed.success) throw new GeminiFailure("AI_INVALID_RESPONSE");
   const { candidates, promptFeedback, usageMetadata } = parsed.data;
+  if (usageMetadata) state.tokens += usageMetadata.totalTokenCount;
   const candidate = candidates?.[0];
   if ((promptFeedback?.blockReason && promptFeedback.blockReason !== "BLOCK_REASON_UNSPECIFIED")
     || ["SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "RECITATION", "MODEL_ARMOR"].includes(candidate?.finishReason ?? "")) {
@@ -117,19 +124,20 @@ async function turn(config: AIConfig, contents: unknown[], available: Offer[], s
   }
   if (candidate?.finishReason !== "STOP" || !candidate.content) throw new GeminiFailure("AI_INVALID_RESPONSE");
   if (!usageMetadata) throw new AgentError("USAGE_MISSING");
-  state.tokens += usageMetadata.totalTokenCount;
   if (state.tokens > budget.tokens) throw new AgentError("BUDGET");
   return candidate.content;
 }
 
 export async function nativeLoop(config: AIConfig, input: RequestInput, goal: AgentGoal, plan: AgentPlan,
   research: Research, state: AgentExecutionState, budget: NativeBudget, permissions: ReadonlySet<Permission>,
-  done: Set<string>, deadline: number) {
+  done: Set<string>, deadline: number, adaptive: boolean) {
   const session: ScienceSession = {
     input, budget, permissions, receipts: state.receipts, evidence: state.evidence, results: state.results,
     requests: 0, responses: new Map(), matches: new Map(),
+    failedQueries: adaptive ? new Set() : undefined,
   };
-  const history: unknown[] = [{ role: "user", parts: [{ text: JSON.stringify({ goal, plan, research }) }] }];
+  let required: Revision["change"] | undefined;
+  let history: unknown[] = [{ role: "user", parts: [{ text: JSON.stringify({ goal, plan, research }) }] }];
   const cache = new Map<string, { receipt: Receipt; output: unknown }>();
   const seen = new Set<string>();
   let repeats = 0;
@@ -138,18 +146,57 @@ export async function nativeLoop(config: AIConfig, input: RequestInput, goal: Ag
     if (ms <= 0) throw new AgentError("BUDGET");
     return ms;
   }
+  async function reconcile(gap: Gap) {
+    const revision = await revise(config, goal, session, state, plan, research, done, gap, deadline);
+    remaining();
+    state.revisions.push(revision);
+    state.plan = plan = revision.graph;
+    state.research = research = revision.research;
+    required = revision.change;
+    state.events.push({ type: "plan_revised" });
+    // A different graph starts a fresh turn. Never splice signed parts between histories.
+    history = [{ role: "user", parts: [{ text: JSON.stringify({
+      goal, plan, research, required, completed: [...done], observations: observations(session),
+      limitations: state.limitations,
+    }) }] }];
+    state.phase = "executing";
+    state.events.push({ type: "execution_resumed" });
+  }
   for (let i = 0; i < budget.calls; i++) {
-    const available = offers(plan, research, done, session);
+    if (state.functionCalls >= budget.functions || (adaptive && (session.requests >= budget.external || remaining() < 1000))) {
+      throw new AgentError("BUDGET");
+    }
+    const available = offers(plan, research, done, session).filter(offer =>
+      required ? offer.name === required.require && offer.input === required.input
+        : !adaptive || offer.name !== "nioshViaPubchem");
+    const expand = adaptive && !required ? (["a", "b"] as const).filter(side => expansion(session, research, side)) : [];
     if (!available.length) throw new AgentError("UNAUTHORIZED");
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(new DOMException("Provider deadline", "TimeoutError")),
       Math.min(30_000, remaining()));
-    const model = await turn(config, history, available, state, budget, abort.signal)
+    const model = await turn(config, history, available, state, budget, abort.signal, expand)
       .finally(() => clearTimeout(timer));
     remaining();
     const calls = model.parts.flatMap(p => p.functionCall ? [p.functionCall] : []);
     if (!calls.length || model.parts.some(p => p.functionCall && p.thought)) throw new AgentError("INVALID_CALL");
-    if (calls.length + state.receipts.length > budget.functions) throw new AgentError("BUDGET");
+    state.functionCalls += calls.length;
+    if (state.functionCalls > budget.functions || (adaptive && state.tokens >= budget.tokens)) throw new AgentError("BUDGET");
+    if (adaptive && calls.length === 1 && !required) {
+      const call = calls[0];
+      const target = z.strictObject({ input: z.enum(["a", "b"]) }).safeParse(call.args);
+      if (target.success) {
+        const gap = expansion(session, research, target.data.input);
+        if (gap && (call.name === "requestResearch" || call.name === gap.choices[0])) {
+          if (call.id && seen.has(call.id)) throw new AgentError("INVALID_CALL");
+          if (call.id) seen.add(call.id);
+          state.phase = "evaluating";
+          state.events.push({ type: "evaluation_started" });
+          await reconcile(gap);
+          continue;
+        }
+      }
+    }
+    const startIndex = session.receipts.length;
     // Validate the entire batch against the same snapshot. No sibling may unlock a dependency.
     const batch = calls.map(call => {
       if (!Object.hasOwn(registry, call.name)) throw new AgentError("UNAUTHORIZED");
@@ -164,7 +211,7 @@ export async function nativeLoop(config: AIConfig, input: RequestInput, goal: Ag
       if (!offer) {
         if (target !== "request" && ((name === "pubchemIdentity" && research[target] === "none")
           || (name === "niosh" && research[target] !== "occupational"))) {
-          throw new AgentError("REPLAN_REQUIRED");
+          throw new AgentError(adaptive ? "INVALID_CALL" : "REPLAN_REQUIRED");
         }
         throw new AgentError("INVALID_CALL");
       }
@@ -175,6 +222,7 @@ export async function nativeLoop(config: AIConfig, input: RequestInput, goal: Ag
     history.push(model);
     const parts = [];
     for (const { call, offer: { name, input: target, step } } of batch) {
+      if (adaptive && session.requests >= budget.external) throw new AgentError("BUDGET");
       const spec = registry[name];
       const start = Date.now();
       const saved = cache.get(key(name, target));
@@ -215,6 +263,7 @@ export async function nativeLoop(config: AIConfig, input: RequestInput, goal: Ag
         receipt.outcome = "failed";
         receipt.error = error instanceof AgentError || error instanceof SourceFailure ? error.code : "INVALID_RESULT";
         if (error instanceof AgentError) throw error;
+        if (adaptive && !recoverable(receipt)) throw new AgentError("STEP_FAILED");
         if (spec.kind !== "external" || state.failures + 1 >= budget.failures) throw new AgentError("STEP_FAILED");
         state.failures++;
         output = { error: receipt.error };
@@ -229,6 +278,14 @@ export async function nativeLoop(config: AIConfig, input: RequestInput, goal: Ag
       parts.push({ functionResponse: { name, ...(call.id && { id: call.id }), response: { output } } });
     }
     history.push({ role: "function", parts });
+    if (adaptive) {
+      required = undefined;
+      state.phase = "evaluating";
+      state.events.push({ type: "evaluation_started" });
+      const gap = evaluate(session, state, session.receipts.slice(startIndex));
+      if (gap) await reconcile(gap);
+      else state.phase = "executing";
+    }
   }
   throw new AgentError("BUDGET");
 }
