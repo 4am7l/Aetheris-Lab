@@ -30,7 +30,7 @@ const completionSchema = z.object({
   })).max(1).optional(),
 });
 
-export function parseGeminiReport(response: unknown, context: ScientificContext) {
+export function geminiText(response: unknown) {
   const envelope = completionSchema.safeParse(response);
   if (!envelope.success) throw new GeminiFailure("AI_INVALID_RESPONSE");
   const candidate = envelope.data.candidates?.[0];
@@ -45,7 +45,11 @@ export function parseGeminiReport(response: unknown, context: ScientificContext)
   if (candidate?.finishReason !== "STOP" || !candidate.content) throw new GeminiFailure("AI_INVALID_RESPONSE");
 
   // A text part can carry a thoughtSignature. Only text explicitly marked as a thought is skipped.
-  const text = candidate.content.parts.filter(({ thought }) => !thought).map(({ text }) => text ?? "").join("");
+  return candidate.content.parts.filter(({ thought }) => !thought).map(({ text }) => text ?? "").join("");
+}
+
+export function parseGeminiReport(response: unknown, context: ScientificContext) {
+  const text = geminiText(response);
   try {
     const { findings, wasteClassifications } = z.strictObject({
       findings: z.array(z.enum(findingCodes)).min(1).max(context.candidates.length),
