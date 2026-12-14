@@ -115,7 +115,7 @@ export async function sendModel(config: AIConfig, original: string, signal: Abor
       // Only known pre-connection failures are safe. A lost response may already have consumed tokens.
       const cause = (error as { cause?: { code?: string } })?.cause?.code;
       if (!cause || !["EAI_AGAIN", "ECONNREFUSED", "UND_ERR_CONNECT_TIMEOUT", "ENETUNREACH"].includes(cause)) {
-        if (state && !(error instanceof Error && error.name === "TimeoutError")) state.intervention = true;
+        if (state && (error instanceof TypeError || signal.aborted)) state.intervention = true;
         throw error;
       }
     }
