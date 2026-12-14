@@ -1,5 +1,21 @@
 import { expect, it } from "vitest";
 import { digest, summary, verdict } from "../tests/remoteReview";
+import { diagnostic } from "../tests/geminiDiagnostic";
+
+it("reports only controlled categories and validated fields from Gemini failures", async () => {
+  const response = Response.json({ error: { status: "INVALID_ARGUMENT", message: "private thought_signature content",
+    details: [{ "@type": "type.googleapis.com/google.rpc.BadRequest", fieldViolations: [
+      { field: "contents[2].role", description: "invalid role private" },
+      { field: "contents[2].parts[1].function_response.id", description: "function call id private" },
+      { field: "contents[2].parts[1].private" },
+    ] }] } }, { status: 400 });
+  expect(await diagnostic(response)).toEqual({ category: "INVALID_ARGUMENT",
+    fields: ["contents[2].role", "contents[2].parts[1].functionResponse.id"],
+    hints: ["thoughtSignature", "callId", "role", "functionCall"] });
+  expect(await diagnostic(Response.json({ error: { status: "private" } }))).toEqual({
+    category: "UNKNOWN", fields: [], hints: [] });
+  expect(await diagnostic(new Response("x".repeat(16385)))).toEqual({ category: "UNREADABLE" });
+});
 
 const date = "2026-12-14T12:00:00Z";
 const owner = { id: 226231718, type: "User" };

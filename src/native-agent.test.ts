@@ -83,7 +83,7 @@ describe("native agent — mocked Gemini and scientific HTTP only", () => {
     expect(requests[1].toolConfig.functionCallingConfig.mode).toBe("ANY");
     expect(requests[1].generationConfig.responseJsonSchema).toBeUndefined();
     expect(requests[2].contents[1].parts).toEqual(signed);
-    expect(requests[2].contents[2]).toMatchObject({ role: "function", parts: [
+    expect(requests[2].contents[2]).toMatchObject({ role: "user", parts: [
       { functionResponse: { name: "inspect", id: "one" } }, { functionResponse: { name: "inspect", id: "two" } },
     ] });
     expect(requests[3].contents.at(-1).parts[0].functionResponse.response.output.cid).toBe(702);
@@ -95,6 +95,26 @@ describe("native agent — mocked Gemini and scientific HTTP only", () => {
     expect(receipt?.references[0]).toContain("cdc.gov");
     expect(receipt?.evidenceIds).toHaveLength(2);
     expect(receipt?.durationMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("sends the two inspect results together on request three before the reference step", async () => {
+    const reference = { ...a, id: "s3", dependencies: ["s1"], capability: "reference", ...capabilities.reference };
+    const parallel = [{ ...inspect[0], thoughtSignature: "opaque==" }, inspect[1]];
+    const { bodies, urls } = mocked([parallel, Response.json({ error: { status: "INVALID_ARGUMENT" } },
+      { status: 400 })], { ...plan, steps: [a, b, reference] });
+    const result = await run();
+    expect(result).toMatchObject({ failure: "AI_CONFIGURATION", calls: 3, functionCalls: 2 });
+    expect(urls).toHaveLength(0);
+    expect(bodies).toHaveLength(3);
+    const third = JSON.parse(bodies[2]);
+    expect(third.contents).toEqual([
+      expect.objectContaining({ role: "user" }), { role: "model", parts: parallel },
+      { role: "user", parts: parallel.map(() => ({
+        functionResponse: { name: "inspect", response: { output: expect.any(Object) } },
+      })) },
+    ]);
+    expect(third.generationConfig.responseJsonSchema).toBeUndefined();
+    expect(third.tools[0].functionDeclarations).toContainEqual(expect.objectContaining({ name: "reference" }));
   });
 
   it("lets the model select different operations after identity", async () => {

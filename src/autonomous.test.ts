@@ -11,6 +11,7 @@ import { testDatabase } from "../tests/d1";
 import { mockScience } from "../tests/mockScience";
 import { digest, emit, summary, waitForOwner } from "../tests/remoteReview";
 import { defaultGeminiModel } from "../worker/gemini";
+import { diagnostic } from "../tests/geminiDiagnostic";
 import { onRequest } from "../admin/functions/api/admin/[[route]]";
 
 const files = readdirSync("migrations").filter(f => f.endsWith(".sql")).sort()
@@ -85,7 +86,8 @@ it("publishes only the reviewed autonomous draft through local D1 tracking", asy
       }
     }
     const live = process.env.AETHERIS_LIVE_TEST === "1";
-    const transport = { continuations: 0, signedContinuations: 0, statuses: [] as number[] };
+    const transport = { continuationAttempts: 0, signedAttempts: 0,
+      continuations: 0, signedContinuations: 0, statuses: [] as number[] };
     if (live) {
       if (!process.env.AETHERIS_LOCAL_GEMINI_KEY) throw new Error("Missing local test key");
       env.AGENT_API_KEY = process.env.AETHERIS_LOCAL_GEMINI_KEY;
@@ -96,8 +98,15 @@ it("publishes only the reviewed autonomous draft through local D1 tracking", asy
         // Observe forwarded history without retaining any request, signature or header.
         const continued = options.body.includes('"functionResponse"');
         const signed = continued && options.body.includes('"thoughtSignature"');
+        if (continued) transport.continuationAttempts++;
+        if (signed) transport.signedAttempts++;
         const response = await send(url, options);
         transport.statuses.push(response.status);
+        if (remote && !response.ok) {
+          const info = await diagnostic(response.clone()).catch(() => ({ category: "UNREADABLE" }));
+          emit({ stage: "provider_error", request: transport.statuses.length, http: response.status,
+            continued, signed, ...info });
+        }
         if (response.ok && continued) transport.continuations++;
         if (response.ok && signed) transport.signedContinuations++;
         return response;

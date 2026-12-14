@@ -289,7 +289,8 @@ export async function nativeLoop(config: AIConfig, input: RequestInput, goal: Ag
       cache.set(key(name, target), { receipt, output });
       parts.push({ functionResponse: { name, ...(call.id && { id: call.id }), response: { output } } });
     }
-    history.push({ role: "function", parts });
+    // generateContent expects one user turn for all results, in model call order.
+    history.push({ role: "user", parts });
     if (adaptive) {
       required = undefined;
       state.phase = "evaluating";
