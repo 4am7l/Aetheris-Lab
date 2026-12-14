@@ -9,6 +9,8 @@ import benchmark from "../tests/fixtures/methanol-dilution.json";
 import { blankSolution, publicInputSchema } from "./domain";
 import { testDatabase } from "../tests/d1";
 import { mockScience } from "../tests/mockScience";
+import { digest, emit, summary, waitForOwner } from "../tests/remoteReview";
+import { defaultGeminiModel } from "../worker/gemini";
 import { onRequest } from "../admin/functions/api/admin/[[route]]";
 
 const files = readdirSync("migrations").filter(f => f.endsWith(".sql")).sort()
@@ -64,6 +66,14 @@ async function submit(input: unknown = sample) {
 const schedule = () => worker.scheduled({} as Parameters<typeof worker.scheduled>[0], env);
 
 it("publishes only the reviewed autonomous draft through local D1 tracking", async () => {
+  const remote = process.env.AETHERIS_REMOTE === "1";
+  if (remote) {
+    expect(process.env.AETHERIS_LIVE_TEST).toBe("1");
+    expect(process.env.AETHERIS_MEASURE_TEST).toBe("1");
+    expect(defaultGeminiModel).toBe("gemini-4-hydrogen");
+    expect(process.env.AETHERIS_COMMENT_TOKEN).toBeTruthy();
+    expect(process.env.AETHERIS_LOCAL_GEMINI_KEY?.trim()).toBeTruthy();
+  }
   const { getPlatformProxy, unstable_splitSqlQuery } = await import("wrangler");
   const proxy = await getPlatformProxy<Pick<Env, "DB">>({ persist: false });
   try {
@@ -129,7 +139,10 @@ it("publishes only the reviewed autonomous draft through local D1 tracking", asy
     if (live || measure) {
       await login();
       const trace = await (await admin(path + "/activity")).json();
-      console.info("Local schedule", JSON.stringify({ live, scheduleMs, scheduleQueries: measure ? scheduleQueries : null,
+      if (remote) {
+        emit({ stage: "schedule", model: defaultGeminiModel, alternate, scheduleMs, scheduleQueries,
+          transport, ...summary(trace) });
+      } else console.info("Local schedule", JSON.stringify({ live, scheduleMs, scheduleQueries: measure ? scheduleQueries : null,
         nodeCpuUs: used.user + used.system, rss, endRss, status: trace.status, failure: trace.failure,
         receipts: trace.receipts, usage: trace.usage, revisions: trace.revisions?.length, transport }));
       cookie = csrf = "";
@@ -148,6 +161,7 @@ it("publishes only the reviewed autonomous draft through local D1 tracking", asy
     expect(JSON.stringify(log)).not.toMatch(/opaque-signature|fixture-only|owner|trackingToken|input_json/);
     expect(JSON.stringify(log)).not.toContain(trackingToken);
     if (!live) {
+      expect(summary(log).receipts?.some(r => r.name === "niosh")).toBe(true);
       expect(log.revisions).toHaveLength(1);
       expect(log.receipts.some((r: { name: string }) => r.name === "niosh")).toBe(true);
     } else {
@@ -180,7 +194,18 @@ it("publishes only the reviewed autonomous draft through local D1 tracking", asy
         result: { ...decision.result, classification: "Incompatible" } })).status).toBe(409);
     }
     await expect(env.DB.prepare("UPDATE public_assessment_drafts SET report_json='{}'").run()).rejects.toThrow();
-    if (live) {
+    if (remote) {
+      expect(detail.report.autonomous.limited).toBe(true);
+      expect(log.events.some((e: { kind: string }) => e.kind === "scientific_validation_required")).toBe(true);
+      const fingerprint = (record: typeof detail, activity: typeof log) =>
+        digest([record.run.id, record.report, record.evidence, activity, decision.result]);
+      const hash = fingerprint(detail, log);
+      await waitForOwner(hash, log.evidence, detail.report.gaps.length);
+      const current = await (await admin(path)).json();
+      const activity = await (await admin(path + "/activity")).json();
+      expect(fingerprint(current, activity)).toBe(hash);
+      expect(await (await track()).json()).not.toHaveProperty("result");
+    } else if (live) {
       console.info("Private synthetic review", JSON.stringify({ plan: log.initial, revisions: log.revisions,
         draft: detail.report, evidence: detail.evidence, proposedDecision: decision.result }, null, 2));
       const { spawnSync } = await import("node:child_process");
@@ -206,13 +231,15 @@ it("publishes only the reviewed autonomous draft through local D1 tracking", asy
       const checkpoint = await proxy.env.DB.prepare(`SELECT length(CAST(snapshot AS BLOB)) AS bytes,
         generation, (SELECT count(*) FROM agent_activity WHERE run_id = agent_execution.id) AS events
         FROM agent_execution WHERE id = ?`).bind(detail.run.id).first();
-      console.info("Assessment measurement", JSON.stringify({
+      if (remote) emit({ stage: "approved_report_retrieved", checkpoint, scheduleMs, scheduleQueries,
+        resultBytes: payloadBytes(published.result) });
+      else console.info("Assessment measurement", JSON.stringify({
         live, scheduleMs, scheduleQueries, checkpoint, usage: log.usage, evidenceBytes: payloadBytes(detail.evidence),
         draftBytes: payloadBytes(detail.report), activityBytes: payloadBytes(log), resultBytes: payloadBytes(published.result),
       }));
     }
   } finally { await proxy.dispose(); }
-}, process.env.AETHERIS_LIVE_TEST === "1" ? 540_000 : 220_000);
+}, process.env.AETHERIS_REMOTE === "1" ? 850_000 : process.env.AETHERIS_LIVE_TEST === "1" ? 540_000 : 220_000);
 
 it.each(["timeout", "invalid", "unauthorized", "rate limited"])("stops %s before approval", async mode => {
   const mock = mockScience();
