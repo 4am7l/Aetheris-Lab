@@ -4,7 +4,7 @@ import type { AIConfig } from "../ai";
 import { defaultGeminiModel, GeminiFailure } from "../gemini";
 import { parseJson, readBytes } from "../http";
 import { SourceFailure } from "../sources";
-import type { AgentExecutionState } from "./controller";
+import type { AgentExecutionState, Checkpoint } from "./controller";
 import { AgentError, type AgentGoal, type AgentPlan, type AgentStep } from "./plan";
 import { evaluate, expansion, observations, recoverable, revise, type Gap, type Revision } from "./replanner";
 import type { researchSchema } from "./planner";
@@ -87,7 +87,7 @@ function declarations(available: Offer[], expand: Side[]) {
 }
 
 async function turn(config: AIConfig, contents: unknown[], available: Offer[], state: AgentExecutionState,
-  budget: NativeBudget, signal: AbortSignal, expand: Side[]) {
+  budget: NativeBudget, signal: AbortSignal, expand: Side[], reserve: () => Promise<void>) {
   const token = config.AGENT_API_KEY?.trim();
   if (!token || (config.AI_MODEL && config.AI_MODEL !== defaultGeminiModel)
     || (config.AI_PROVIDER && config.AI_PROVIDER !== "gemini")) throw new GeminiFailure("AI_CONFIGURATION");
@@ -101,6 +101,8 @@ async function turn(config: AIConfig, contents: unknown[], available: Offer[], s
   });
   if (new TextEncoder().encode(body).length > budget.requestBytes) throw new AgentError("BUDGET");
   state.calls++;
+  await reserve();
+  signal.throwIfAborted();
   const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + defaultGeminiModel + ":generateContent", {
     method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": token }, redirect: "manual", signal, body,
   });
@@ -130,7 +132,7 @@ async function turn(config: AIConfig, contents: unknown[], available: Offer[], s
 
 export async function nativeLoop(config: AIConfig, input: RequestInput, goal: AgentGoal, plan: AgentPlan,
   research: Research, state: AgentExecutionState, budget: NativeBudget, permissions: ReadonlySet<Permission>,
-  done: Set<string>, deadline: number, adaptive: boolean) {
+  done: Set<string>, deadline: number, adaptive: boolean, checkpoint?: Checkpoint) {
   const session: ScienceSession = {
     input, budget, permissions, receipts: state.receipts, evidence: state.evidence, results: state.results,
     requests: 0, responses: new Map(), matches: new Map(),
@@ -140,6 +142,8 @@ export async function nativeLoop(config: AIConfig, input: RequestInput, goal: Ag
   let history: unknown[] = [{ role: "user", parts: [{ text: JSON.stringify({ goal, plan, research }) }] }];
   const cache = new Map<string, { receipt: Receipt; output: unknown }>();
   const seen = new Set<string>();
+  session.seenCalls = seen;
+  session.reserveRead = async receipt => checkpoint?.(state, "http_reserved", session, receipt);
   let repeats = 0;
   function remaining() {
     const ms = deadline - Date.now();
@@ -147,13 +151,14 @@ export async function nativeLoop(config: AIConfig, input: RequestInput, goal: Ag
     return ms;
   }
   async function reconcile(gap: Gap) {
-    const revision = await revise(config, goal, session, state, plan, research, done, gap, deadline);
+    const revision = await revise(config, goal, session, state, plan, research, done, gap, deadline, checkpoint);
     remaining();
     state.revisions.push(revision);
     state.plan = plan = revision.graph;
     state.research = research = revision.research;
     required = revision.change;
     state.events.push({ type: "plan_revised" });
+    await checkpoint?.(state, "revision_saved", session);
     // A different graph starts a fresh turn. Never splice signed parts between histories.
     history = [{ role: "user", parts: [{ text: JSON.stringify({
       goal, plan, research, required, completed: [...done], observations: observations(session),
@@ -174,7 +179,10 @@ export async function nativeLoop(config: AIConfig, input: RequestInput, goal: Ag
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(new DOMException("Provider deadline", "TimeoutError")),
       Math.min(30_000, remaining()));
-    const model = await turn(config, history, available, state, budget, abort.signal, expand)
+    const model = await turn(config, history, available, state, budget, abort.signal, expand, async () => {
+      await checkpoint?.(state, "model_reserved", session);
+      remaining();
+    })
       .finally(() => clearTimeout(timer));
     remaining();
     const calls = model.parts.flatMap(p => p.functionCall ? [p.functionCall] : []);
@@ -230,13 +238,15 @@ export async function nativeLoop(config: AIConfig, input: RequestInput, goal: Ag
       const timeout = Math.min(remaining(), budget.toolMs, spec.timeoutMs);
       const toolAbort = new AbortController();
       const toolSignal = toolAbort.signal;
-      const toolTimer = setTimeout(() => toolAbort.abort(), timeout);
+
       const receipt: Receipt = {
         id: crypto.randomUUID(), name, input: target, kind: spec.kind, source: spec.source,
         started: start, finished: start, durationMs: 0, outcome: "success",
         exchanges: [], references: [], evidenceIds: [],
       };
-      session.receipts.push(receipt);
+      await checkpoint?.(state, "tool_started", session, receipt);
+      const toolTimer = setTimeout(() => toolAbort.abort(), Math.min(timeout, remaining()));
+      const resultCount = session.results.length;
       let output: unknown;
       try {
         if (saved) {
@@ -259,6 +269,7 @@ export async function nativeLoop(config: AIConfig, input: RequestInput, goal: Ag
           }
         }
       } catch (error) {
+        session.results.length = resultCount;
         if (step) state.events.push({ type: "step_failed", id: step.id });
         receipt.outcome = "failed";
         receipt.error = error instanceof AgentError || error instanceof SourceFailure ? error.code : "INVALID_RESULT";
@@ -271,7 +282,9 @@ export async function nativeLoop(config: AIConfig, input: RequestInput, goal: Ag
         clearTimeout(toolTimer);
         receipt.finished = Date.now();
         receipt.durationMs = receipt.finished - start;
+        session.receipts.push(receipt);
       }
+      await checkpoint?.(state, "tool_finished", session, receipt);
       remaining();
       if (name === "finish") return;
       cache.set(key(name, target), { receipt, output });

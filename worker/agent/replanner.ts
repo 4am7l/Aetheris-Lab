@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { AIConfig } from "../ai";
 import { unknown } from "../../src/domain";
 import { GeminiFailure } from "../gemini";
-import type { AgentExecutionState } from "./controller";
+import type { AgentExecutionState, Checkpoint } from "./controller";
 import type { Research } from "./native";
 import { AgentError, planSchema, validatePlan, type AgentGoal, type AgentPlan } from "./plan";
 import { researchSchema, structuredRequest } from "./planner";
@@ -10,7 +10,7 @@ import { registry, type Receipt, type ScienceSession, type Side } from "./tools"
 
 const triggerSchema = z.enum(["scope", "insufficient", "source_unavailable", "hazard_observed", "dependency"]);
 const actionSchema = z.enum(["pubchemIdentity", "pubchemSafety", "niosh", "nioshViaPubchem"]);
-const revisionSchema = z.strictObject({
+export const revisionSchema = z.strictObject({
   id: z.enum(["r1", "r2"]), parentVersion: z.int().min(0).max(1), trigger: triggerSchema,
   observation: z.strictObject({ receipt: z.uuid(), evidence: z.array(z.uuid()).max(32) }),
   change: z.strictObject({ require: actionSchema, input: z.enum(["a", "b"]) }),
@@ -123,7 +123,7 @@ const instructions = [
 ].join(" ");
 
 export async function revise(config: AIConfig, goal: AgentGoal, session: ScienceSession, state: AgentExecutionState,
-  plan: AgentPlan, research: Research, done: Set<string>, gap: Gap, deadline: number) {
+  plan: AgentPlan, research: Research, done: Set<string>, gap: Gap, deadline: number, checkpoint?: Checkpoint) {
   const { budget } = session;
   const { receipt, input, trigger } = gap;
   const version = state.revisions.length;
@@ -157,6 +157,8 @@ export async function revise(config: AIConfig, goal: AgentGoal, session: Science
   state.calls++;
   state.replanCalls++;
   try {
+    await checkpoint?.(state, "model_reserved", session);
+    if (Date.now() >= deadline) exhausted();
     const response = await structuredRequest(config, {
       instructions, schema: revisionSchema, requestBytes: Math.min(budget.revisionBytes, budget.requestBytes),
       bytes: Math.min(budget.revisionBytes, budget.bytes), tokens: budget.tokens - state.tokens,

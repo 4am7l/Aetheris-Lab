@@ -3,7 +3,7 @@ import type { AIConfig } from "../ai";
 import { GeminiFailure, type GeminiFailureCode } from "../gemini";
 import { nativeLoop, type Research } from "./native";
 import type { Limitation, Revision } from "./replanner";
-import { nativeLimits, type NativeBudget, type Permission, type Receipt } from "./tools";
+import { nativeLimits, type NativeBudget, type Permission, type Receipt, type ScienceSession } from "./tools";
 import type { Evidence } from "../../src/review";
 import { geminiPlanner, nativePlan, type AgentPlanner } from "./planner";
 import {
@@ -43,7 +43,14 @@ export interface AgentExecutionState {
   failures: number;
 }
 
+export type Boundary = "model_reserved" | "plan_saved" | "revision_saved" | "tool_started"
+  | "http_reserved" | "tool_finished" | "terminal";
+export type Checkpoint = (state: AgentExecutionState, boundary: Boundary, session?: ScienceSession,
+  receipt?: Receipt) => Promise<void>;
+
 interface Options {
+  checkpoint?: Checkpoint;
+  deadline?: number;
   enabled?: boolean;
   native?: { permissions: Permission[]; limits?: Partial<NativeBudget>; replanning?: boolean };
   budget?: Partial<AgentBudget>;
@@ -52,7 +59,7 @@ interface Options {
   execute?: typeof executeStep;
 }
 
-// Internal only. No queue claim, persistent writes, publication or approval transition.
+// Internal only. The caller owns storage. No publication or approval transition.
 export async function runAgent(raw: unknown, config: AIConfig, options: Options = {}): Promise<AgentExecutionState | null> {
   if (options.enabled !== true) return null;
   const state: AgentExecutionState = {
@@ -64,7 +71,7 @@ export async function runAgent(raw: unknown, config: AIConfig, options: Options 
   const native = options.native;
   const ceiling = native ? { ...limits, ...nativeLimits } : limits;
   const budget = { ...ceiling, ...options.budget, ...native?.limits };
-  const deadline = Math.min(started + budget.durationMs, (options.leaseUntil ?? Infinity) - 15_000);
+  const deadline = Math.min(options.deadline ?? Infinity, started + budget.durationMs, (options.leaseUntil ?? Infinity) - 15_000);
   function checkTime() {
     if (!(Date.now() < deadline)) throw new AgentError("BUDGET");
   }
@@ -84,6 +91,9 @@ export async function runAgent(raw: unknown, config: AIConfig, options: Options 
     if (budget.steps < (goal.calculation ? 3 : 2) || state.calls >= budget.calls) throw new AgentError("BUDGET");
     state.phase = "planning";
     emit({ type: "planning_started" });
+    state.calls++;
+    await options.checkpoint?.(state, "model_reserved");
+    checkTime();
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         reject(new GeminiFailure("AI_TIMEOUT"));
@@ -91,12 +101,11 @@ export async function runAgent(raw: unknown, config: AIConfig, options: Options 
       }, Math.min(deadline - Date.now(), 30_000));
     });
     const planner = options.planner ?? geminiPlanner(config);
-    state.calls++;
     const response = await Promise.race([planner({ goal, budget, native: Boolean(native),
       requestBytes: native ? (budget as NativeBudget).requestBytes : undefined }, abort.signal), timeout]);
+    state.tokens = response.tokens;
     checkTime();
     if (timer !== undefined) clearTimeout(timer);
-    state.tokens = response.tokens;
     emit({ type: "plan_generated" });
     if (!Number.isSafeInteger(state.tokens) || state.tokens < 1 || state.tokens > budget.tokens) {
       throw new AgentError("BUDGET");
@@ -125,8 +134,9 @@ export async function runAgent(raw: unknown, config: AIConfig, options: Options 
     state.phase = "executing";
     if (native && state.research) {
       state.initial = { plan: state.plan, research: state.research };
+      await options.checkpoint?.(state, "plan_saved");
       await nativeLoop(config, input.data, goal, state.plan, state.research, state, budget as NativeBudget,
-        new Set(native.permissions), done, deadline, native.replanning === true);
+        new Set(native.permissions), done, deadline, native.replanning === true, options.checkpoint);
     } else for (let i = 0; i < state.plan.steps.length; i++) {
       checkTime();
       const step = nextStep(state.plan, done);
@@ -164,5 +174,6 @@ export async function runAgent(raw: unknown, config: AIConfig, options: Options 
     if (timer !== undefined) clearTimeout(timer);
     emit({ type: "execution_terminated" });
   }
+  await options.checkpoint?.(state, "terminal");
   return state;
 }

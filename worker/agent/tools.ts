@@ -44,7 +44,7 @@ export interface Receipt {
 }
 
 const args = z.strictObject({ input: z.enum(["a", "b", "request"]) });
-const evidence = z.strictObject({
+export const evidence = z.strictObject({
   id: z.uuid(), source: z.enum(["PubChem", "NIOSH"]), kind: z.enum(["identity", "hazard", "incompatibility"]),
   solution: z.enum(["A", "B"]), retrievedAt: z.iso.datetime(), title: z.string().min(1).max(700),
   excerpt: z.string().min(1).max(900),
@@ -61,15 +61,19 @@ const identity = z.strictObject({
 });
 const controllerArgs = z.strictObject({ input: z.literal("request") });
 
+export interface IdentityMatch { record: Compound; cas: string }
+
 export interface ScienceSession {
   input: RequestInput;
   budget: NativeBudget;
   permissions: ReadonlySet<Permission>;
-  matches: Map<Side, { record: Compound; cas: string }>;
+  matches: Map<Side, IdentityMatch>;
   evidence: Evidence[];
   receipts: Receipt[];
   results: { step: AgentStep; value: ReturnType<typeof executeStep> }[];
   requests: number;
+  seenCalls?: Set<string>;
+  reserveRead?: (receipt: Receipt) => Promise<void>;
   responses: Map<string, { body: string | null; status: number }>;
   failedQueries?: Set<string>;
 }
@@ -197,6 +201,8 @@ export function sourceReader(session: ScienceSession, receipt: Receipt, signal: 
     signal.throwIfAborted();
     session.requests++;
     receipt.exchanges.push(entry);
+    await session.reserveRead?.(receipt);
+    signal.throwIfAborted();
     const controller = new AbortController();
     const cancel = () => controller.abort();
     signal.addEventListener("abort", cancel, { once: true });
