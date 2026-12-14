@@ -1,0 +1,246 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import worker, { type Env } from "../worker";
+import { calculate } from "../worker/chemistry";
+import { capabilities } from "../worker/agent/plan";
+import benchmark from "../tests/fixtures/methanol-dilution.json";
+import { blankSolution, publicInputSchema } from "./domain";
+import { testDatabase } from "../tests/d1";
+import { mockScience } from "../tests/mockScience";
+import { onRequest } from "../admin/functions/api/admin/[[route]]";
+
+const files = readdirSync("migrations").filter(f => f.endsWith(".sql")).sort()
+  .map(f => readFileSync("migrations/" + f, "utf8"));
+const sample = { a: { ...blankSolution, name: "Unknown", cas: "64-17-5", formula: "C2H6O" },
+  b: { ...blankSolution, name: "Water" }, conditions: "Synthetic evidence review only" };
+const origin = "https://admin.example.test";
+let env: Env;
+let sql: DatabaseSync;
+let cookie = "";
+let csrf = "";
+beforeEach(() => {
+  cookie = csrf = "";
+  sql = new DatabaseSync(":memory:");
+  for (const file of files) sql.exec(file);
+  const limiter = { limit: async () => ({ success: true }) };
+  env = { DB: testDatabase(sql), ADMIN_PASSWORD: crypto.randomUUID(), ADMIN_ORIGIN: origin,
+    ADMIN_PROXY_SECRET: randomBytes(32).toString("hex"), AGENT_ENABLED: "true", AUTONOMOUS_AGENT_ENABLED: "true",
+    AGENT_API_KEY: "fixture-only", SUBMISSION_LIMIT: limiter, TRACKING_LIMIT: limiter } as unknown as Env;
+  Object.defineProperty(crypto.subtle, "timingSafeEqual", { configurable: true, value: timingSafeEqual });
+});
+afterEach(() => {
+  Reflect.deleteProperty(crypto.subtle, "timingSafeEqual");
+  sql.close();
+  vi.unstubAllGlobals();
+});
+
+function admin(path: string, body?: unknown) {
+  const request = new Request(origin + "/api/admin/" + path, {
+    method: body ? "POST" : "GET", headers: { Origin: origin, "Content-Type": "application/json",
+      "CF-Connecting-IP": "192.0.2.1", Cookie: cookie, "X-CSRF-Token": csrf },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return onRequest({ request, env: { ...env, AETHERIS_API: { fetch: r => worker.fetch(r, env) } } });
+}
+async function login() {
+  const response = await admin("auth/login", { password: env.ADMIN_PASSWORD });
+  expect(response.status).toBe(200);
+  cookie = response.headers.get("Set-Cookie")!.split(";")[0];
+  csrf = (await response.json()).csrfToken;
+}
+async function submit(input: unknown = sample) {
+  const response = await worker.fetch(new Request("https://example.test/api/requests", { method: "POST",
+    headers: { "Content-Type": "application/json", "CF-Connecting-IP": "192.0.2.1" }, body: JSON.stringify(input) }), env);
+  expect(response.status).toBe(201);
+  const receipt = await response.json();
+  const { id, trackingToken } = receipt;
+  const path = "requests/" + id;
+  return { receipt, path, id, trackingToken, track: (token = trackingToken) => worker.fetch(
+    new Request("https://example.test/api/" + path, { headers: { Authorization: "Bearer " + token,
+      "CF-Connecting-IP": "192.0.2.1" } }), env) };
+}
+const schedule = () => worker.scheduled({} as Parameters<typeof worker.scheduled>[0], env);
+
+it("publishes only the reviewed autonomous draft through local D1 tracking", async () => {
+  const { getPlatformProxy, unstable_splitSqlQuery } = await import("wrangler");
+  const proxy = await getPlatformProxy<Pick<Env, "DB">>({ persist: false });
+  try {
+    env.DB = proxy.env.DB;
+    for (const file of files) {
+      const statements = unstable_splitSqlQuery(file);
+      for (let i = 0; i < statements.length; i += 80) {
+        await env.DB.batch(statements.slice(i, i + 80).map(q => env.DB.prepare(q)));
+      }
+    }
+    const live = process.env.AETHERIS_LIVE_TEST === "1";
+    if (live) {
+      if (!process.env.AETHERIS_LOCAL_GEMINI_KEY) throw new Error("Missing local test key");
+      env.AGENT_API_KEY = process.env.AETHERIS_LOCAL_GEMINI_KEY;
+    } else mockScience();
+    const { receipt, path, track, trackingToken } = await submit();
+    expect((await admin(path + "/activity")).status).toBe(401);
+    await Promise.all([schedule(), schedule()]);
+    expect(await (await track()).json()).toMatchObject({ status: "Pending Review" });
+    expect(await (await track()).json()).not.toHaveProperty("result");
+    expect((await admin(path + "/decision", {})).status).toBe(401);
+    await login();
+    const detail = await (await admin(path)).json();
+    const log = await (await admin(path + "/activity")).json();
+    expect(log.status).toBe("awaiting_human_review");
+    expect(log.initial.plan.steps.length).toBeGreaterThanOrEqual(2);
+    expect(log.receipts.some((r: { name: string; outcome: string }) =>
+      r.name === "pubchemIdentity" && r.outcome === "success")).toBe(true);
+    expect(log.events.some((e: { kind: string }) => e.kind === "human_review_required")).toBe(true);
+    expect(JSON.stringify(log)).not.toMatch(/opaque-signature|fixture-only|owner|trackingToken|input_json/);
+    expect(JSON.stringify(log)).not.toContain(trackingToken);
+    if (!live) {
+      expect(log.revisions).toHaveLength(1);
+      expect(log.receipts.some((r: { name: string }) => r.name === "niosh")).toBe(true);
+    } else {
+      console.info("Validated tools", log.receipts.map((r: { name: string }) => r.name), "revisions", log.revisions.length);
+    }
+    expect(detail.report.scientificReport).toBeTruthy();
+    expect(detail.report.identities[0].state).toBe("matched");
+    expect(detail.evidence.length).toBeGreaterThan(0);
+    const other = await submit();
+    expect((await admin(other.path + "/activity")).status).toBe(404);
+    expect((await track(other.trackingToken)).ok).toBe(false);
+    const narrative = { en: "Insufficient mixture evidence.", ar: "الأدلة على الخليط غير كافية." };
+    const decision = { runId: detail.run.id, decision: "Approved", notes: "Private synthetic review", result: {
+      classification: "Insufficient information", hazards: [], incompatibilities: [], conditions: "Synthetic review",
+      storage: "Not assessed", container: "Not assessed", limitations: ["Mixture evidence required"],
+      evidenceIds: [detail.evidence[0].id], externalSources: [], attestation: true,
+      wasteAssessment: { classifications: ["Undetermined"], justification: narrative, hazards: narrative,
+        limitations: narrative, missingInformation: narrative, referenceIds: [], mixtureSources: [], attestation: true },
+    } };
+    expect((await admin(other.path + "/decision", decision)).ok).toBe(false);
+    if (!live) {
+      expect(detail.report.autonomous.limited).toBe(true);
+      expect((await admin(path + "/decision", { ...decision,
+        result: { ...decision.result, classification: "Incompatible" } })).status).toBe(409);
+    }
+    await expect(env.DB.prepare("UPDATE public_assessment_drafts SET report_json='{}'").run()).rejects.toThrow();
+    expect((await admin(path + "/decision", decision)).status).toBe(200);
+    expect((await admin(path + "/decision", decision)).status).toBe(409);
+    const published = await (await track()).json();
+    expect(published).toMatchObject({ status: "Approved", result: { classification: "Insufficient information" } });
+    expect(JSON.stringify(published)).not.toMatch(/Private synthetic|agent_activity|receipts|reviewerId|opaque-signature|images/);
+    if (process.env.AETHERIS_BROWSER_TEST === "1") {
+      const { inspectInBrowser } = await import("../tests/agentBrowser");
+      await inspectInBrowser(env, receipt, cookie);
+    }
+    for (const table of ["public_agent_runs", "agent_execution", "public_assessment_drafts", "public_review_decisions"]) {
+      expect((await env.DB.prepare("SELECT count(*) AS n FROM " + table).first<{n: number}>())?.n).toBe(1);
+    }
+  } finally { await proxy.dispose(); }
+}, 220_000);
+
+it.each(["timeout", "invalid", "unauthorized"])("stops %s before approval", async mode => {
+  const mock = mockScience();
+  if (mode === "timeout") mock.mockRejectedValueOnce(new DOMException("timeout", "TimeoutError"));
+  else if (mode === "invalid") mock.mockResolvedValueOnce(Response.json({ candidates: [{ finishReason: "STOP",
+    content: { parts: [{ text: "{}" }] } }], usageMetadata: { totalTokenCount: 1 } }));
+  else {
+    const original = mock.getMockImplementation()!;
+    mock.mockImplementationOnce(original).mockResolvedValueOnce(Response.json({ candidates: [{ finishReason: "STOP",
+      content: { role: "model", parts: [{ functionCall: { name: "publish", args: { input: "request" } } }] } }],
+      usageMetadata: { totalTokenCount: 1 } }));
+  }
+  const { path } = await submit();
+  await schedule();
+  await login();
+  const detail = await (await admin(path)).json();
+  expect(detail.run.status).toBe("failed");
+  expect(detail.report).toBeNull();
+  expect(detail.canRetry).toBe(false);
+  expect((await admin(path + "/retry", { runId: detail.run.id })).status).toBe(409);
+  expect((await admin(path + "/decision", { runId: detail.run.id, notes: "Missing evidence",
+    decision: "Needs More Information" })).status).toBe(200);
+});
+
+it("closes an abandoned run after flag rollback without repeating operations", async () => {
+  const { path } = await submit();
+  const calls = mockScience(stage => {
+    if (stage === "read") sql.exec("UPDATE agent_execution SET owner='lost'");
+  });
+  await expect(schedule()).rejects.toThrow();
+  const count = calls.mock.calls.length;
+  env.AUTONOMOUS_AGENT_ENABLED = "false";
+  sql.exec("UPDATE public_agent_runs SET lease_until='2000-01-01T00:00:00.000Z'");
+  await schedule();
+  await login();
+  const log = await (await admin(path + "/activity")).json();
+  expect(log.status).toBe("interrupted");
+  expect(log.receipts).toHaveLength(2);
+  expect(calls).toHaveBeenCalledTimes(count);
+});
+
+it.each([true, false])("checks the declared deterministic model and leaves evidence gaps visible, eligible=%s", async eligible => {
+  const input = eligible ? benchmark : { ...benchmark, a: { ...benchmark.a, name: "Ethanol", formula: "C2H6O", cas: "64-17-5" } };
+  const { path } = await submit(input);
+  const steps = ["a", "b"].map((side, i) => ({ id: "s" + (i + 1), capability: "inspect", input: side,
+    dependencies: [], ...capabilities.inspect }));
+  const plan = { research: { a: "none", b: "none" }, steps: [...steps,
+    { id: "s3", capability: "calculate", input: "request", dependencies: ["s1", "s2"], ...capabilities.calculate }] };
+  const turns = [["inspect:a", "inspect:b"], ["calculate:request"], ["finish:request"]];
+  let first = true;
+  vi.stubGlobal("fetch", async () => {
+    const parts = first ? [{ text: JSON.stringify(plan) }] : turns.shift()!.map(item => {
+      const [name, input] = item.split(":");
+      return { functionCall: { name, args: { input } } };
+    });
+    first = false;
+    return Response.json({ candidates: [{ finishReason: "STOP", content: { role: "model", parts } }],
+      usageMetadata: { totalTokenCount: 100 } });
+  });
+  await schedule();
+  await login();
+  const { report } = await (await admin(path)).json();
+  expect(report.calculation).toEqual(calculate(publicInputSchema.parse(input)));
+  expect(report.calculation.status).toBe(eligible ? "calculated" : "unsupported");
+  expect(report.gaps).toContainEqual({ solution: "A", code: "identity" });
+  expect(report.wasteAssessment.supportedClassifications).toEqual([]);
+});
+
+it.each(["conflict", "unavailable"])("does not invent identity or evidence after %s", async mode => {
+  const { path } = await submit();
+  const mock = mockScience();
+  const original = mock.getMockImplementation()!;
+  mock.mockImplementation(async (url, init) => {
+    if (url.includes("/property/")) return mode === "unavailable" ? new Response(null, { status: 503 }) :
+      Response.json({ PropertyTable: { Properties: [{ CID: 962, Title: "Water", MolecularFormula: "H2O" }] } });
+    return original(url, init);
+  });
+  await schedule();
+  await login();
+  const detail = await (await admin(path)).json();
+  expect(detail.evidence).toEqual([]);
+  const activity = await (await admin(path + "/activity")).json();
+  expect(activity.receipts.at(-1).outcome).toBe(mode === "conflict" ? "ambiguous" : "failed");
+  expect(detail.run.status).toBe("failed");
+});
+
+it("rejects an approval before the draft exists and rolls back draft writes on evidence failure", async () => {
+  const { path, id } = await submit();
+  await login();
+  sql.exec("CREATE TRIGGER fault BEFORE INSERT ON public_assessment_evidence BEGIN SELECT RAISE(ABORT,'fault'); END;");
+  mockScience();
+  await expect(schedule()).rejects.toThrow();
+  const { run } = await (await admin(path)).json();
+  expect(run.status).toBe("running");
+  expect(sql.prepare("SELECT * FROM public_assessment_drafts").get()).toBeUndefined();
+  expect(() => sql.prepare("INSERT INTO public_review_decisions VALUES(?,?,?,'fixture','Approved','notes','{}','now')")
+    .run(crypto.randomUUID(), id, run.id)).toThrow("Incomplete autonomous execution");
+  expect((await admin(path + "/decision", { decision: "Rejected", runId: run.id, notes: "Too early" })).status).toBe(409);
+});
+
+it("leaves submissions unclaimed when the selected Gemini executor is unavailable", async () => {
+  const { track } = await submit();
+  delete env.AGENT_API_KEY;
+  const calls = mockScience();
+  await schedule();
+  expect((await (await track()).json()).status).toBe("Submitted");
+  expect(calls).not.toHaveBeenCalled();
+});

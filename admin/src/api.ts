@@ -80,3 +80,8 @@ export function adminAction(id: string, action: "decision" | "retry", body: unkn
 export function adminImage(id: string, imageId: string) {
   return root + "/" + id + "/images/" + imageId;
 }
+
+export type Activity = NonNullable<Awaited<ReturnType<typeof import("../../worker/agent/activity").activity>>>;
+export function adminActivity(id: string, signal: AbortSignal) {
+  return adminRequest<Activity>(root + "/" + id + "/activity", signal);
+}

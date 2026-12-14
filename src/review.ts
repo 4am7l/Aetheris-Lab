@@ -59,6 +59,7 @@ export const assessmentSchema = z.strictObject({
 export type AgentAssessment = z.infer<typeof assessmentSchema>;
 
 export interface PreliminaryReport {
+  autonomous?: { limited: boolean; limitations: string[] };
   identities: Identity[];
   gaps: EvidenceGap[];
   assessment: AgentAssessment | null;

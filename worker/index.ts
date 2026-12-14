@@ -25,6 +25,7 @@ export interface Env extends ReviewerAuthEnv, AIConfig {
   TRACKING_LIMIT: RateLimiter;
   IMAGES: R2Bucket;
   AGENT_ENABLED?: string;
+  AUTONOMOUS_AGENT_ENABLED?: string;
   PUBLIC_ORIGINS?: string;
 }
 

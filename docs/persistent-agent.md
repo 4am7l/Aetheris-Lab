@@ -1,5 +1,7 @@
 # Persistent agent preflight
 
+This is the historical Phase 4 standalone design. For scheduled execution and authenticated activity see [Phases 5–7](autonomous-workflow.md).
+
 ## Integration boundary
 
 Only trusted Worker code may invoke `runPersistentAgent(db, requestId, config, true)`.

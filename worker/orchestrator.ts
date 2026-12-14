@@ -2,13 +2,14 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { publicInputSchema } from "../src/domain";
 import type { AgentStatus, Evidence, PreliminaryReport } from "../src/review";
 import { providerFor, type AIConfig } from "./ai";
+import { processAutonomous } from "./agent/assessment";
 import { calculate } from "./chemistry";
 import { GeminiFailure, geminiTimeoutMs } from "./gemini";
 import { assembleScientificReport, scientificContext } from "./scientificReport";
 import { scientificSources } from "./sources";
 import { assembleWasteDraft } from "./wasteAssessment";
 
-type AgentEnv = AIConfig & { DB: D1Database; AGENT_ENABLED?: string };
+type AgentEnv = AIConfig & { DB: D1Database; AGENT_ENABLED?: string; AUTONOMOUS_AGENT_ENABLED?: string };
 type End = Exclude<AgentStatus, "running">;
 // The lease covers bounded source requests, the provider deadline and D1 writes.
 const leaseMs = 4 * 60_000;
@@ -53,6 +54,7 @@ export async function processNextRequest(env: AgentEnv) {
   if (!env.DB || env.AGENT_ENABLED !== "true") return;
   const db = env.DB;
   const provider = providerFor(env);
+  const autonomous = env.AUTONOMOUS_AGENT_ENABLED === "true";
   const reclaimAt = new Date().toISOString();
   // Reclaim abandoned runs as failures. All stale writes are fenced by run ID and lease.
   await db.prepare(
@@ -60,6 +62,8 @@ export async function processNextRequest(env: AgentEnv) {
      WHERE status = 'running' AND lease_until <= ?`,
   ).bind(reclaimAt, reclaimAt).run();
 
+  // A configuration error must not consume the one autonomous attempt or run a different provider.
+  if (autonomous && provider?.name !== "gemini") return;
   const startedAt = new Date();
   const leaseUntil = startedAt.getTime() + leaseMs;
   const runId = crypto.randomUUID();
@@ -70,8 +74,12 @@ export async function processNextRequest(env: AgentEnv) {
      ORDER BY updated_at, request_id LIMIT 1
      RETURNING request_id AS requestId`,
   ).bind(runId, startedAt.toISOString(), new Date(leaseUntil).toISOString(),
-    provider?.name ?? null, provider?.model ?? null).first<{ requestId: string }>();
+    autonomous ? "autonomous-gemini" : provider?.name ?? null, provider?.model ?? null).first<{ requestId: string }>();
   if (!run) return;
+  if (autonomous) {
+    await processAutonomous(db, env, run.requestId, runId, startedAt.getTime());
+    return;
+  }
 
   let status: End = provider ? "completed" : "unconfigured";
   let failure: string | null = null;

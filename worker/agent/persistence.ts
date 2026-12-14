@@ -16,7 +16,7 @@ async function hash(value: string) {
   return Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, "0")).join("");
 }
 
-interface Snapshot {
+export interface Snapshot {
   goal: AgentGoal;
   deadline: number;
   permissions: Permission[];
@@ -106,15 +106,16 @@ export async function interruptExpired(db: D1Database, request: string, run: str
     RETURNING id`).bind(request, run).first<{ id: string }>();
 }
 
-export async function runPersistentAgent(db: D1Database, request: string, config: AIConfig, enabled = false) {
+export async function runPersistentAgent(db: D1Database, request: string, config: AIConfig, enabled = false,
+  claimInfo?: { id: string; started: number }) {
   if (enabled !== true) return null;
   const row = await db.prepare("SELECT input_json FROM public_requests WHERE id=?")
     .bind(request).first<{ input_json: string }>();
   if (!row) return null;
   const input = publicInputSchema.parse(JSON.parse(row.input_json));
-  const run = crypto.randomUUID();
+  const run = claimInfo?.id ?? crypto.randomUUID();
   const owner = crypto.randomUUID();
-  const started = Date.now();
+  const started = claimInfo?.started ?? Date.now();
   const deadline = started + nativeLimits.durationMs;
   const lease = started + 240_000;
   const data: Snapshot = {
@@ -126,10 +127,13 @@ export async function runPersistentAgent(db: D1Database, request: string, config
     (id,request_id,status,owner,started,lease_until,deadline,sequence,snapshot,digest,delta)
     SELECT ?,w.request_id,'running',?,?,?,?,1,?,?,'[{"type":"run_created"}]'
     FROM public_request_workflow w JOIN public_requests p ON p.id=w.request_id
-    WHERE w.request_id=? AND w.status='Submitted' AND w.archived_at IS NULL AND p.input_json=?
+    WHERE w.request_id=? AND ((?=0 AND w.status='Submitted') OR (w.status='Analyzing' AND w.run_id=?
+      AND EXISTS (SELECT 1 FROM public_agent_runs a WHERE a.id=w.run_id AND a.request_id=w.request_id
+        AND a.provider='autonomous-gemini' AND a.status='running' AND a.lease_until=? AND ${clock}<?)))
+      AND w.archived_at IS NULL AND p.input_json=?
     ON CONFLICT(request_id) DO NOTHING RETURNING id`)
     .bind(run, owner, started, lease, deadline, initial, await checksum(request, run, 0, initial),
-      request, row.input_json).first();
+      request, Number(Boolean(claimInfo)), run, new Date(lease).toISOString(), deadline, row.input_json).first();
   if (!claim) return null;
 
   let generation = 0;

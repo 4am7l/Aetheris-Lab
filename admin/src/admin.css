@@ -220,3 +220,9 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.agent-activity { overflow-wrap: anywhere; }
+.agent-activity summary { cursor: pointer; font-weight: 600; }
+.agent-activity ol { max-height: 20rem; overflow: auto; padding-inline-start: 2rem; }
+.agent-activity li, .activity-entry { padding-block: .55rem; border-block-start: 1px solid color-mix(in srgb, currentColor 14%, transparent); }
+.agent-activity time { font-variant-numeric: tabular-nums; }
