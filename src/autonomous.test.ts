@@ -75,9 +75,23 @@ it("publishes only the reviewed autonomous draft through local D1 tracking", asy
       }
     }
     const live = process.env.AETHERIS_LIVE_TEST === "1";
+    const transport = { continuations: 0, signedContinuations: 0, statuses: [] as number[] };
     if (live) {
       if (!process.env.AETHERIS_LOCAL_GEMINI_KEY) throw new Error("Missing local test key");
       env.AGENT_API_KEY = process.env.AETHERIS_LOCAL_GEMINI_KEY;
+      const send = globalThis.fetch;
+      vi.stubGlobal("fetch", async (url: RequestInfo | URL, options?: RequestInit) => {
+        if (typeof url !== "string" || !url.startsWith("https://generativelanguage.googleapis.com/")
+          || typeof options?.body !== "string") return send(url, options);
+        // Observe forwarded history without retaining any request, signature or header.
+        const continued = options.body.includes('"functionResponse"');
+        const signed = continued && options.body.includes('"thoughtSignature"');
+        const response = await send(url, options);
+        transport.statuses.push(response.status);
+        if (response.ok && continued) transport.continuations++;
+        if (response.ok && signed) transport.signedContinuations++;
+        return response;
+      });
     } else mockScience();
     const measure = process.env.AETHERIS_MEASURE_TEST === "1";
     let prepares = 0;
@@ -97,13 +111,29 @@ it("publishes only the reviewed autonomous draft through local D1 tracking", asy
         } },
       });
     }
-    const { receipt, path, track, trackingToken } = await submit();
+    const alternate = live && process.env.AETHERIS_DEMO_CASE === "ethanol-workplace";
+    const { receipt, path, track, trackingToken } = await submit(alternate ? {
+      ...sample, a: { ...sample.a, name: "Ethanol" },
+      conditions: "Synthetic workplace review of ethanol and water. Evaluate occupational inhalation evidence. Air concentration and ventilation are unknown.",
+    } : sample);
     expect((await admin(path + "/activity")).status).toBe(401);
     const beforeSchedule = performance.now();
     const queriesBeforeSchedule = prepares - batchedStatements + batches;
+    const cpu = process.cpuUsage();
+    const rss = process.memoryUsage.rss();
     await Promise.all([schedule(), schedule()]);
+    const used = process.cpuUsage(cpu);
+    const endRss = process.memoryUsage.rss();
     const scheduleMs = Math.round(performance.now() - beforeSchedule);
     const scheduleQueries = prepares - batchedStatements + batches - queriesBeforeSchedule;
+    if (live || measure) {
+      await login();
+      const trace = await (await admin(path + "/activity")).json();
+      console.info("Local schedule", JSON.stringify({ live, scheduleMs, scheduleQueries: measure ? scheduleQueries : null,
+        nodeCpuUs: used.user + used.system, rss, endRss, status: trace.status, failure: trace.failure,
+        receipts: trace.receipts, usage: trace.usage, revisions: trace.revisions?.length, transport }));
+      cookie = csrf = "";
+    }
     expect(await (await track()).json()).toMatchObject({ status: "Pending Review" });
     expect(await (await track()).json()).not.toHaveProperty("result");
     expect((await admin(path + "/decision", {})).status).toBe(401);
@@ -121,7 +151,13 @@ it("publishes only the reviewed autonomous draft through local D1 tracking", asy
       expect(log.revisions).toHaveLength(1);
       expect(log.receipts.some((r: { name: string }) => r.name === "niosh")).toBe(true);
     } else {
-      console.info("Validated tools", log.receipts.map((r: { name: string }) => r.name), "revisions", log.revisions.length);
+      expect(transport.continuations).toBeGreaterThan(0);
+      for (const [name, origin] of [["pubchemIdentity", "PubChem"], ["niosh", "CDC"]]) {
+        expect(log.receipts).toContainEqual(expect.objectContaining({
+          name, kind: "external", outcome: "success", evidence: expect.arrayContaining([expect.any(String)]),
+          exchanges: expect.arrayContaining([expect.objectContaining({ origin, status: 200 })]),
+        }));
+      }
     }
     expect(detail.report.scientificReport).toBeTruthy();
     expect(detail.report.identities[0].state).toBe("matched");
@@ -144,6 +180,15 @@ it("publishes only the reviewed autonomous draft through local D1 tracking", asy
         result: { ...decision.result, classification: "Incompatible" } })).status).toBe(409);
     }
     await expect(env.DB.prepare("UPDATE public_assessment_drafts SET report_json='{}'").run()).rejects.toThrow();
+    if (live) {
+      console.info("Private synthetic review", JSON.stringify({ plan: log.initial, revisions: log.revisions,
+        draft: detail.report, evidence: detail.evidence, proposedDecision: decision.result }, null, 2));
+      const { spawnSync } = await import("node:child_process");
+      const review = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+        "exit (New-Object -ComObject WScript.Shell).Popup('After reviewing the terminal draft and evidence, approve the synthetic Insufficient information decision?', 300, 'Aetheris local reviewer', 292)"],
+      { env: { SystemRoot: process.env.SystemRoot, PATH: process.env.PATH } });
+      if (review.status !== 6) throw new Error("Explicit local reviewer approval required");
+    }
     expect((await admin(path + "/decision", decision)).status).toBe(200);
     expect((await admin(path + "/decision", decision)).status).toBe(409);
     const published = await (await track()).json();
@@ -167,7 +212,7 @@ it("publishes only the reviewed autonomous draft through local D1 tracking", asy
       }));
     }
   } finally { await proxy.dispose(); }
-}, 220_000);
+}, process.env.AETHERIS_LIVE_TEST === "1" ? 540_000 : 220_000);
 
 it.each(["timeout", "invalid", "unauthorized", "rate limited"])("stops %s before approval", async mode => {
   const mock = mockScience();
