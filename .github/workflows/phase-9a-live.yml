@@ -9,8 +9,14 @@ on:
         options:
           - default
           - ethanol-workplace
+      backups:
+        description: Optional backup providers with verified free access
+        type: choice
+        required: true
+        default: none
+        options: [none, groq, cerebras, both]
       free_only:
-        description: I verified that this Gemini project has no paid billing
+        description: I verified free access with no paid billing for all selected providers
         required: true
         type: boolean
         default: false
@@ -33,7 +39,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      AETHERIS_SOURCE: dea0f7a57882a0cc7f290dfbc5ba1eafd4865321
+      AETHERIS_SOURCE: 9cf4886cfb543612289bf87498b16007a4385588
       WRANGLER_SEND_METRICS: 'false'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -53,6 +59,9 @@ jobs:
         timeout-minutes: 15
         env:
           AETHERIS_LOCAL_GEMINI_KEY: ${{ secrets.AETHERIS_LOCAL_GEMINI_KEY }}
+          BACKUPS: ${{ inputs.backups }}
+          GROQ_API_KEY: ${{ (inputs.backups == 'groq' || inputs.backups == 'both') && secrets.GROQ_API_KEY || '' }}
+          CEREBRAS_API_KEY: ${{ (inputs.backups == 'cerebras' || inputs.backups == 'both') && secrets.CEREBRAS_API_KEY || '' }}
           AETHERIS_COMMENT_TOKEN: ${{ github.token }}
           AETHERIS_REMOTE: '1'
           AETHERIS_LIVE_TEST: '1'
@@ -65,13 +74,18 @@ jobs:
             echo 'Missing repository secret AETHERIS_LOCAL_GEMINI_KEY'
             exit 1
           fi
+          if [[ ( "$BACKUPS" == groq || "$BACKUPS" == both ) && -z "$GROQ_API_KEY" ]] ||
+             [[ ( "$BACKUPS" == cerebras || "$BACKUPS" == both ) && -z "$CEREBRAS_API_KEY" ]]; then
+            echo 'Missing selected backup secret'
+            exit 1
+          fi
           umask 077
           export AETHERIS_SUMMARY="$RUNNER_TEMP/qualification.jsonl"
           : > "$AETHERIS_SUMMARY"
           # Drop all test output, including exception details and assertion diffs.
           node node_modules/vitest/vitest.mjs run src/autonomous.test.ts -t 'publishes only' >/dev/null 2>&1 &
           test_pid=$!
-          unset AETHERIS_LOCAL_GEMINI_KEY AETHERIS_COMMENT_TOKEN
+          unset AETHERIS_LOCAL_GEMINI_KEY AETHERIS_COMMENT_TOKEN GROQ_API_KEY CEREBRAS_API_KEY
           tail --pid="$test_pid" -n +1 -f "$AETHERIS_SUMMARY"
           status=0
           wait "$test_pid" || status=$?
