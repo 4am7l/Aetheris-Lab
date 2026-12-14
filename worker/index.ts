@@ -5,7 +5,7 @@ import {
 } from "../src/domain";
 import { admin } from "./admin";
 import { processNextRequest } from "./orchestrator";
-import { providerFor, type AIConfig } from "./ai";
+import { autonomousGeminiKey, providerFor, type AIConfig } from "./ai";
 import {
   adminConfig, authenticateReviewer, fromAdminProxy, hasCsrfToken, logout, reviewerId, reviewerLogin, sessionInfo,
   type ReviewerAuthEnv,
@@ -47,13 +47,14 @@ async function health(env: Env) {
     }
   }
   const enabled = ready && env.AGENT_ENABLED === "true";
+  const configured = env.AUTONOMOUS_AGENT_ENABLED === "true" ? autonomousGeminiKey(env) !== null : Boolean(providerFor(env));
   return json({
     mode: ready ? "public-assessment" : "integration-unavailable",
     submission: ready,
     tracking: ready,
     identification: enabled,
     review: ready && Boolean(adminConfig(env)),
-    agent: !enabled ? "disabled" : providerFor(env) ? "configured" : "unconfigured",
+    agent: !enabled ? "disabled" : configured ? "configured" : "unconfigured",
   }, ready ? 200 : 503);
 }
 

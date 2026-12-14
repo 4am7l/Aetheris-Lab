@@ -79,9 +79,31 @@ it("publishes only the reviewed autonomous draft through local D1 tracking", asy
       if (!process.env.AETHERIS_LOCAL_GEMINI_KEY) throw new Error("Missing local test key");
       env.AGENT_API_KEY = process.env.AETHERIS_LOCAL_GEMINI_KEY;
     } else mockScience();
+    const measure = process.env.AETHERIS_MEASURE_TEST === "1";
+    let prepares = 0;
+    let batches = 0;
+    let batchedStatements = 0;
+    if (measure) {
+      const db = env.DB;
+      env.DB = Object.create(db, {
+        prepare: { value: (query: string) => {
+          prepares++;
+          return db.prepare(query);
+        } },
+        batch: { value: (statements: Parameters<typeof db.batch>[0]) => {
+          batches++;
+          batchedStatements += statements.length;
+          return db.batch(statements);
+        } },
+      });
+    }
     const { receipt, path, track, trackingToken } = await submit();
     expect((await admin(path + "/activity")).status).toBe(401);
+    const beforeSchedule = performance.now();
+    const queriesBeforeSchedule = prepares - batchedStatements + batches;
     await Promise.all([schedule(), schedule()]);
+    const scheduleMs = Math.round(performance.now() - beforeSchedule);
+    const scheduleQueries = prepares - batchedStatements + batches - queriesBeforeSchedule;
     expect(await (await track()).json()).toMatchObject({ status: "Pending Review" });
     expect(await (await track()).json()).not.toHaveProperty("result");
     expect((await admin(path + "/decision", {})).status).toBe(401);
@@ -134,14 +156,25 @@ it("publishes only the reviewed autonomous draft through local D1 tracking", asy
     for (const table of ["public_agent_runs", "agent_execution", "public_assessment_drafts", "public_review_decisions"]) {
       expect((await env.DB.prepare("SELECT count(*) AS n FROM " + table).first<{n: number}>())?.n).toBe(1);
     }
+    if (measure) {
+      const payloadBytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
+      const checkpoint = await proxy.env.DB.prepare(`SELECT length(CAST(snapshot AS BLOB)) AS bytes,
+        generation, (SELECT count(*) FROM agent_activity WHERE run_id = agent_execution.id) AS events
+        FROM agent_execution WHERE id = ?`).bind(detail.run.id).first();
+      console.info("Assessment measurement", JSON.stringify({
+        live, scheduleMs, scheduleQueries, checkpoint, usage: log.usage, evidenceBytes: payloadBytes(detail.evidence),
+        draftBytes: payloadBytes(detail.report), activityBytes: payloadBytes(log), resultBytes: payloadBytes(published.result),
+      }));
+    }
   } finally { await proxy.dispose(); }
 }, 220_000);
 
-it.each(["timeout", "invalid", "unauthorized"])("stops %s before approval", async mode => {
+it.each(["timeout", "invalid", "unauthorized", "rate limited"])("stops %s before approval", async mode => {
   const mock = mockScience();
   if (mode === "timeout") mock.mockRejectedValueOnce(new DOMException("timeout", "TimeoutError"));
   else if (mode === "invalid") mock.mockResolvedValueOnce(Response.json({ candidates: [{ finishReason: "STOP",
     content: { parts: [{ text: "{}" }] } }], usageMetadata: { totalTokenCount: 1 } }));
+  else if (mode === "rate limited") mock.mockResolvedValueOnce(new Response(null, { status: 429 }));
   else {
     const original = mock.getMockImplementation()!;
     mock.mockImplementationOnce(original).mockResolvedValueOnce(Response.json({ candidates: [{ finishReason: "STOP",
@@ -153,6 +186,7 @@ it.each(["timeout", "invalid", "unauthorized"])("stops %s before approval", asyn
   await login();
   const detail = await (await admin(path)).json();
   expect(detail.run.status).toBe("failed");
+  if (mode === "rate limited") expect(detail.run.failureCode).toBe("AI_RATE_LIMITED");
   expect(detail.report).toBeNull();
   expect(detail.canRetry).toBe(false);
   expect((await admin(path + "/retry", { runId: detail.run.id })).status).toBe(409);
@@ -236,9 +270,13 @@ it("rejects an approval before the draft exists and rolls back draft writes on e
   expect((await admin(path + "/decision", { decision: "Rejected", runId: run.id, notes: "Too early" })).status).toBe(409);
 });
 
-it("leaves submissions unclaimed when the selected Gemini executor is unavailable", async () => {
+it.each(["missing key", "unsupported model", "other provider"])("leaves submissions unclaimed with %s", async (reason) => {
   const { track } = await submit();
-  delete env.AGENT_API_KEY;
+  if (reason === "missing key") delete env.AGENT_API_KEY;
+  else if (reason === "unsupported model") env.AI_MODEL = "unavailable-model";
+  else Object.assign(env, { AI_PROVIDER: "openai", AI_MODEL: "other-model", AGENT_SYSTEM_PROMPT: "Fixture" });
+  const health = await worker.fetch(new Request("https://example.test/api/health"), env);
+  expect(await health.json()).toMatchObject({ agent: "unconfigured" });
   const calls = mockScience();
   await schedule();
   expect((await (await track()).json()).status).toBe("Submitted");

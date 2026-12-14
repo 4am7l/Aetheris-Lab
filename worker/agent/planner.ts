@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AIConfig } from "../ai";
+import { autonomousGeminiKey, type AIConfig } from "../ai";
 import { defaultGeminiModel, GeminiFailure, geminiText } from "../gemini";
 import { parseJson, readBytes } from "../http";
 import { AgentError, capabilities, eligible, planSchema, type AgentGoal, type AgentBudget } from "./plan";
@@ -44,9 +44,8 @@ export async function structuredRequest(config: AIConfig, request: {
   instructions: string; schema: z.ZodType; data: unknown; requestBytes?: number; bytes: number; tokens: number;
   onUsage?: (tokens: number) => void;
 }, signal: AbortSignal) {
-  const key = config.AGENT_API_KEY?.trim();
-  if (!key || (config.AI_PROVIDER && config.AI_PROVIDER !== "gemini")
-    || (config.AI_MODEL && config.AI_MODEL !== defaultGeminiModel)) throw new GeminiFailure("AI_CONFIGURATION");
+  const key = autonomousGeminiKey(config);
+  if (!key) throw new GeminiFailure("AI_CONFIGURATION");
   const { $schema, ...schema } = z.toJSONSchema(request.schema);
   void $schema;
   const body = JSON.stringify({

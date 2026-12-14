@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { RequestInput } from "../../src/domain";
-import type { AIConfig } from "../ai";
+import { autonomousGeminiKey, type AIConfig } from "../ai";
 import { defaultGeminiModel, GeminiFailure } from "../gemini";
 import { parseJson, readBytes } from "../http";
 import { SourceFailure } from "../sources";
@@ -88,9 +88,8 @@ function declarations(available: Offer[], expand: Side[]) {
 
 async function turn(config: AIConfig, contents: unknown[], available: Offer[], state: AgentExecutionState,
   budget: NativeBudget, signal: AbortSignal, expand: Side[], reserve: () => Promise<void>) {
-  const token = config.AGENT_API_KEY?.trim();
-  if (!token || (config.AI_MODEL && config.AI_MODEL !== defaultGeminiModel)
-    || (config.AI_PROVIDER && config.AI_PROVIDER !== "gemini")) throw new GeminiFailure("AI_CONFIGURATION");
+  const token = autonomousGeminiKey(config);
+  if (!token) throw new GeminiFailure("AI_CONFIGURATION");
   if (state.calls >= budget.calls || state.tokens >= budget.tokens) throw new AgentError("BUDGET");
   const body = JSON.stringify({
     contents, systemInstruction: { parts: [{ text: instructions }] },

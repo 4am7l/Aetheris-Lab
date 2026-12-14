@@ -1,7 +1,7 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import { publicInputSchema } from "../src/domain";
 import type { AgentStatus, Evidence, PreliminaryReport } from "../src/review";
-import { providerFor, type AIConfig } from "./ai";
+import { autonomousGeminiKey, providerFor, type AIConfig } from "./ai";
 import { processAutonomous } from "./agent/assessment";
 import { calculate } from "./chemistry";
 import { GeminiFailure, geminiTimeoutMs } from "./gemini";
@@ -63,7 +63,7 @@ export async function processNextRequest(env: AgentEnv) {
   ).bind(reclaimAt, reclaimAt).run();
 
   // A configuration error must not consume the one autonomous attempt or run a different provider.
-  if (autonomous && provider?.name !== "gemini") return;
+  if (autonomous && !autonomousGeminiKey(env)) return;
   const startedAt = new Date();
   const leaseUntil = startedAt.getTime() + leaseMs;
   const runId = crypto.randomUUID();

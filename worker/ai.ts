@@ -10,6 +10,14 @@ export interface AIConfig {
   AGENT_SYSTEM_PROMPT?: string;
 }
 
+export function autonomousGeminiKey(config: AIConfig) {
+  const provider = config.AI_PROVIDER?.trim() || "gemini";
+  const model = config.AI_MODEL?.trim() || defaultGeminiModel;
+  return provider === "gemini" && model === defaultGeminiModel
+    ? config.AGENT_API_KEY?.trim() || null
+    : null;
+}
+
 export function providerFor(config: AIConfig) {
   const model = config.AI_MODEL?.trim();
   const key = config.AGENT_API_KEY?.trim();
