@@ -1,0 +1,82 @@
+name: Phase 9A live qualification
+on:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: Synthetic assessment
+        required: true
+        type: choice
+        options:
+          - default
+          - ethanol-workplace
+      free_only:
+        description: I verified that this Gemini project has no paid billing
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+concurrency:
+  group: aetheris-phase-9a-live
+  cancel-in-progress: false
+
+jobs:
+  qualify:
+    if: >-
+      github.repository == '4am7l/Aetheris-Lab' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor_id == '226231718' &&
+      github.run_attempt == '1' &&
+      inputs.free_only &&
+      (inputs.scenario == 'default' || inputs.scenario == 'ethanol-workplace')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      AETHERIS_SOURCE: b86e17c4e03fedd6aff24c117276807c17c64245
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ env.AETHERIS_SOURCE }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.12.1'
+          package-manager-cache: false
+      - name: Verify immutable source and install locked dependencies
+        run: |
+          test "$(git rev-parse HEAD)" = "$AETHERIS_SOURCE"
+          npm ci --ignore-scripts --no-fund --no-audit
+          git diff --exit-code --quiet HEAD
+      - name: Run live assessment and wait for owner review
+        timeout-minutes: 15
+        env:
+          AETHERIS_LOCAL_GEMINI_KEY: ${{ secrets.AETHERIS_LOCAL_GEMINI_KEY }}
+          AETHERIS_COMMENT_TOKEN: ${{ github.token }}
+          AETHERIS_REMOTE: '1'
+          AETHERIS_LIVE_TEST: '1'
+          AETHERIS_MEASURE_TEST: '1'
+          AETHERIS_DEMO_CASE: ${{ inputs.scenario }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$AETHERIS_LOCAL_GEMINI_KEY" ]]; then
+            echo 'Missing repository secret AETHERIS_LOCAL_GEMINI_KEY'
+            exit 1
+          fi
+          umask 077
+          export AETHERIS_SUMMARY="$RUNNER_TEMP/qualification.jsonl"
+          : > "$AETHERIS_SUMMARY"
+          # Drop all test output, including exception details and assertion diffs.
+          node node_modules/vitest/vitest.mjs run src/autonomous.test.ts -t 'publishes only' >/dev/null 2>&1 &
+          test_pid=$!
+          unset AETHERIS_LOCAL_GEMINI_KEY AETHERIS_COMMENT_TOKEN
+          tail --pid="$test_pid" -n +1 -f "$AETHERIS_SUMMARY"
+          status=0
+          wait "$test_pid" || status=$?
+          echo "Elapsed seconds including review: $SECONDS"
+          if [[ "$status" != 0 ]] || ! grep -q '"stage":"approved_report_retrieved"' "$AETHERIS_SUMMARY"; then
+            echo 'Qualification incomplete. Check the last sanitized stage. No automated retry.'
+            exit 1
+          fi
