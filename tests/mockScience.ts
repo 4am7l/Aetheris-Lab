@@ -1,6 +1,30 @@
 import { vi } from "vitest";
 import { capabilities } from "../worker/agent/plan";
 
+// Simulate a primary outage immediately after the first validated PubChem lookup.
+export function mockProviderOutage(backup = "groq", failAt = 4) {
+  const mock = mockScience();
+  const original = mock.getMockImplementation()!;
+  let calls = 0;
+  mock.mockImplementation(async (url, init) => {
+    if (url.includes("googleapis.com") && ++calls >= failAt) return new Response(null, { status: 503 });
+    if (new URL(url).hostname !== (backup === "groq" ? "api.groq.com" : "api.cerebras.ai")) return original(url, init);
+    const body = JSON.parse(String(init.body));
+    const next = await original("https://googleapis.com", { body: JSON.stringify({
+      tools: body.tools, contents: [{ parts: [{ text: body.messages[1].content }] }],
+    }) });
+    const parts = (await next.json()).candidates[0].content.parts;
+    const message = body.tools ? { role: "assistant", tool_calls: parts.map(
+      (part: { functionCall: { name: string; args: unknown } }) => ({
+        type: "function", id: crypto.randomUUID(),
+        function: { name: part.functionCall.name, arguments: JSON.stringify(part.functionCall.args) },
+      })) } : { role: "assistant", content: parts[0].text };
+    return Response.json({ choices: [{ finish_reason: body.tools ? "tool_calls" : "stop", message }],
+      usage: { total_tokens: 100 } });
+  });
+  return mock;
+}
+
 export function mockScience(hook?: (stage: string) => void) {
   const steps = ["a", "b"].map((input, i) => ({
     id: "s" + (i + 1), capability: "inspect", input, dependencies: [], ...capabilities.inspect,

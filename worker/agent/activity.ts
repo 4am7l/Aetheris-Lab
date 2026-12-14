@@ -11,12 +11,14 @@ export async function activity(db: D1Database, request: string) {
   const data = loaded?.data;
   const state = data?.state;
   const events = await db.prepare(`SELECT sequence,kind,occurred_at AS time,plan_version AS version,
-    json_extract(detail,'$.tool') AS tool,json_extract(detail,'$.outcome') AS outcome
+    json_extract(detail,'$.tool') AS tool,json_extract(detail,'$.outcome') AS outcome,
+    json_extract(detail,'$.provider') AS provider,json_extract(detail,'$.model') AS model
     FROM agent_activity WHERE request_id=? AND run_id=? ORDER BY sequence DESC LIMIT 200`)
     .bind(request, run.id).all<{ sequence: number; kind: string; time: string; version: number | null;
-      tool: string | null; outcome: string | null }>();
+      tool: string | null; outcome: string | null; provider?: string; model?: string }>();
   return {
-    status: run.status === "failed" ? (run.failure_code === "LEASE_EXPIRED" ? "interrupted" : "failed")
+    status: run.status === "failed" ? (run.failure_code === "LEASE_EXPIRED" || loaded?.status === "interrupted"
+      || state?.failure === "AI_TIMEOUT" ? "interrupted" : "failed")
       : loaded?.status ?? run.status,
     started: run.started_at, finished: run.finished_at, review: run.workflow,
     initial: state?.initial, plan: state?.plan, research: state?.research, revisions: state?.revisions ?? [],

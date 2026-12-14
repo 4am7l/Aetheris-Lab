@@ -3,6 +3,10 @@ import { useLanguage } from "../../src/text";
 import { adminActivity } from "./api";
 
 const labels: Record<string, string> = {
+  temporary_ai_interruption: "انقطاع مؤقت في خدمة الذكاء الاصطناعي", retrying_ai_request: "إعادة محاولة الاتصال بالمزود",
+  switching_to_backup_provider: "التحويل إلى مزود احتياطي", continuing_assessment: "متابعة التقييم",
+  all_providers_temporarily_unavailable: "جميع المزودين غير متاحين مؤقتًا",
+  recovery_budget_exhausted: "نفدت محاولات الاسترداد المتاحة",
   running: "قيد التنفيذ", interrupted: "انقطع التنفيذ", failed: "فشل", success: "نجح", empty: "لا نتائج",
   cached: "من الذاكرة المؤقتة", ambiguous: "ملتبس", awaiting_human_review: "بانتظار المراجعة البشرية",
   inspect: "فحص المدخلات", calculate: "الحساب", normalize: "توحيد الوحدات", reference: "مرجع محلي",
@@ -29,7 +33,8 @@ const labels: Record<string, string> = {
 export function AgentActivity({ id }: { id: string }) {
   const lang = useLanguage();
   const t = (en: string, ar: string) => lang === "ar" ? ar : en;
-  const label = (key: string) => lang === "ar" && labels[key] || key.replaceAll("_", " ").replace(/([a-z])([A-Z])/g, "$1 $2");
+  const label = (key: string) => lang === "ar" && labels[key] || key.replaceAll("_", " ")
+    .replace(/([a-z])([A-Z])/g, "$1 $2").replace(/\bai\b/g, "AI");
   const date = (value: number | string) => new Date(value).toLocaleString(lang);
   const query = useQuery({
     queryKey: ["admin", "activity", id], queryFn: ({ signal }) => adminActivity(id, signal),
@@ -71,11 +76,11 @@ export function AgentActivity({ id }: { id: string }) {
         {data.evidence.filter(e => r.evidence.includes(e.id)).map(e =>
           <p key={e.id}><a className="text-link" href={e.url} target="_blank" rel="noreferrer">{e.source} · <bdi>{e.title}</bdi></a></p>)}
       </div>)}
-      <p>Gemini {data.usage.calls ?? 0} · HTTP {data.usage.requests ?? 0} · {t("Functions", "الدوال")} {data.usage.functions ?? 0}
+      <p>{t("AI attempts", "محاولات الذكاء الاصطناعي")} {data.usage.calls ?? 0} · HTTP {data.usage.requests ?? 0} · {t("Functions", "الدوال")} {data.usage.functions ?? 0}
         {" · "}{t("Tokens", "الرموز")} {data.usage.tokens ?? 0}{data.usage.uncertain && " + ?"}</p>
       <details><summary>{t("Recent events", "الأحداث الأخيرة")}</summary>
         <ol>{data.events.map(e => <li key={e.sequence}><time dateTime={e.time}>{date(e.time)}</time>
-          {" · "}{label(e.kind)} {e.tool && label(e.tool)} {e.outcome && label(e.outcome)}</li>)}</ol>
+          {" · "}{label(e.kind)} {e.provider && <bdi>{e.provider} / {e.model}</bdi>} {e.tool && label(e.tool)} {e.outcome && label(e.outcome)}</li>)}</ol>
       </details>
     </>}
   </section>;

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { autonomousGeminiKey, type AIConfig } from "../ai";
-import { defaultGeminiModel, GeminiFailure, geminiText } from "../gemini";
-import { parseJson, readBytes } from "../http";
+import { GeminiFailure, geminiText } from "../gemini";
+import { sendModel, type Recovery } from "./transport";
 import { AgentError, capabilities, eligible, planSchema, type AgentGoal, type AgentBudget } from "./plan";
 
 export interface AgentContext {
@@ -29,7 +29,7 @@ const instructions = [
   "provide numbers or instructions, or include private reasoning. Return only the plan JSON.",
 ].join(" ");
 
-export function geminiPlanner(config: AIConfig): AgentPlanner {
+export function geminiPlanner(config: AIConfig, recovery?: Recovery): AgentPlanner {
   return ({ goal, budget, native, requestBytes }, signal) => structuredRequest(config, {
     instructions: instructions + (native
       ? " Choose research per side after inspection. Use none for insufficient identifiers, pubchem for identity and optional hazards, occupational to also allow CDC NIOSH. Research requires identity lookup."
@@ -37,13 +37,13 @@ export function geminiPlanner(config: AIConfig): AgentPlanner {
     schema: native ? nativePlan : planSchema,
     data: { goal, capabilities, sides: eligible(goal), budget },
     requestBytes, bytes: budget.bytes, tokens: budget.tokens,
-  }, signal);
+  }, signal, recovery);
 }
 
 export async function structuredRequest(config: AIConfig, request: {
   instructions: string; schema: z.ZodType; data: unknown; requestBytes?: number; bytes: number; tokens: number;
   onUsage?: (tokens: number) => void;
-}, signal: AbortSignal) {
+}, signal: AbortSignal, recovery?: Recovery) {
   const key = autonomousGeminiKey(config);
   if (!key) throw new GeminiFailure("AI_CONFIGURATION");
   const { $schema, ...schema } = z.toJSONSchema(request.schema);
@@ -57,25 +57,7 @@ export async function structuredRequest(config: AIConfig, request: {
       responseJsonSchema: schema,
     },
   });
-  if (request.requestBytes && new TextEncoder().encode(body).length > request.requestBytes) throw new AgentError("BUDGET");
-  const response = await fetch(
-    "https://generativelanguage.googleapis.com/v1beta/models/" + defaultGeminiModel + ":generateContent",
-    {
-      method: "POST", redirect: "manual", signal, body,
-      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-    },
-  );
-  if (!response.ok) {
-    void response.body?.cancel().catch(() => {});
-    throw new GeminiFailure(response.status === 429 ? "AI_RATE_LIMITED" : "AI_UNAVAILABLE");
-  }
-  const bytes = await readBytes(response, request.bytes);
-  signal.throwIfAborted();
-  if (bytes instanceof Response) {
-    if (bytes.status === 413) throw new AgentError("BUDGET");
-    throw new GeminiFailure("AI_INVALID_RESPONSE");
-  }
-  const envelope = parseJson(bytes);
+  const envelope = await sendModel(config, body, signal, request.data, request.bytes, request.requestBytes, false, recovery);
   const usage = z.object({ usageMetadata: z.object({ totalTokenCount: z.int().positive() }) }).safeParse(envelope);
   if (usage.success) request.onUsage?.(usage.data.usageMetadata.totalTokenCount);
   const text = geminiText(envelope);

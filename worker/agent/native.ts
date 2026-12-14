@@ -1,8 +1,8 @@
 import { z } from "zod";
 import type { RequestInput } from "../../src/domain";
 import { autonomousGeminiKey, type AIConfig } from "../ai";
-import { defaultGeminiModel, GeminiFailure } from "../gemini";
-import { parseJson, readBytes } from "../http";
+import { GeminiFailure } from "../gemini";
+import { sendModel, type Recovery } from "./transport";
 import { SourceFailure } from "../sources";
 import type { AgentExecutionState, Checkpoint } from "./controller";
 import { AgentError, type AgentGoal, type AgentPlan, type AgentStep } from "./plan";
@@ -87,7 +87,8 @@ function declarations(available: Offer[], expand: Side[]) {
 }
 
 async function turn(config: AIConfig, contents: unknown[], available: Offer[], state: AgentExecutionState,
-  budget: NativeBudget, signal: AbortSignal, expand: Side[], reserve: () => Promise<void>) {
+  budget: NativeBudget, signal: AbortSignal, expand: Side[], reserve: () => Promise<void>,
+  context: unknown, recovery?: Recovery) {
   const token = autonomousGeminiKey(config);
   if (!token) throw new GeminiFailure("AI_CONFIGURATION");
   if (state.calls >= budget.calls || state.tokens >= budget.tokens) throw new AgentError("BUDGET");
@@ -102,19 +103,8 @@ async function turn(config: AIConfig, contents: unknown[], available: Offer[], s
   state.calls++;
   await reserve();
   signal.throwIfAborted();
-  const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + defaultGeminiModel + ":generateContent", {
-    method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": token }, redirect: "manual", signal, body,
-  });
-  if (!response.ok) {
-    void response.body?.cancel().catch(() => {});
-    throw new GeminiFailure(response.status === 429 ? "AI_RATE_LIMITED"
-      : [400, 401, 403, 404].includes(response.status) ? "AI_CONFIGURATION" : "AI_UNAVAILABLE");
-  }
-  const bytes = await readBytes(response, budget.bytes);
-  signal.throwIfAborted();
-  if (bytes instanceof Response && bytes.status === 413) throw new AgentError("BUDGET");
-  if (bytes instanceof Response) throw new GeminiFailure("AI_INVALID_RESPONSE");
-  const parsed = reply.safeParse(parseJson(bytes));
+  const parsed = reply.safeParse(await sendModel(config, body, signal, context, budget.bytes, budget.requestBytes,
+    true, recovery));
   if (!parsed.success) throw new GeminiFailure("AI_INVALID_RESPONSE");
   const { candidates, promptFeedback, usageMetadata } = parsed.data;
   if (usageMetadata) state.tokens += usageMetadata.totalTokenCount;
@@ -181,7 +171,9 @@ export async function nativeLoop(config: AIConfig, input: RequestInput, goal: Ag
     const model = await turn(config, history, available, state, budget, abort.signal, expand, async () => {
       await checkpoint?.(state, "model_reserved", session);
       remaining();
-    })
+    }, { goal, plan, research, required, completed: [...done], observations: observations(session),
+      limitations: state.limitations, results: [...cache.values()] },
+    checkpoint ? { state, deadline, session, checkpoint, budget } : undefined)
       .finally(() => clearTimeout(timer));
     remaining();
     const calls = model.parts.flatMap(p => p.functionCall ? [p.functionCall] : []);
@@ -226,7 +218,7 @@ export async function nativeLoop(config: AIConfig, input: RequestInput, goal: Ag
       return { call, offer };
     });
     // Preserve the complete model turn, including opaque signatures, only in transient history.
-    history.push(model);
+    if (!state.provider || state.provider === "gemini") history.push(model);
     const parts = [];
     for (const { call, offer: { name, input: target, step } } of batch) {
       if (adaptive && session.requests >= budget.external) throw new AgentError("BUDGET");
@@ -290,7 +282,7 @@ export async function nativeLoop(config: AIConfig, input: RequestInput, goal: Ag
       parts.push({ functionResponse: { name, ...(call.id && { id: call.id }), response: { output } } });
     }
     // generateContent expects one user turn for all results, in model call order.
-    history.push({ role: "user", parts });
+    if (!state.provider || state.provider === "gemini") history.push({ role: "user", parts });
     if (adaptive) {
       required = undefined;
       state.phase = "evaluating";

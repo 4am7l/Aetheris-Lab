@@ -167,7 +167,7 @@ export async function revise(config: AIConfig, goal: AgentGoal, session: Science
         observations: observations(session), limitations: state.limitations,
         remaining: { ms: deadline - Date.now(), calls: budget.calls - state.calls, tokens: budget.tokens - state.tokens,
           functions: budget.functions - state.functionCalls, external: budget.external - session.requests } },
-    }, timer.signal);
+    }, timer.signal, checkpoint ? { state, deadline, checkpoint, session, budget } : undefined);
     state.events.push({ type: "revision_generated" });
     reserve(false);
     const parsed = revisionSchema.safeParse(response.plan);

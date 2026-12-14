@@ -3,9 +3,11 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { D1Database } from "@cloudflare/workers-types";
 import { testDatabase } from "../tests/d1";
-import { mockScience } from "../tests/mockScience";
+import { mockProviderOutage, mockScience } from "../tests/mockScience";
 import { interruptExpired, loadExecution, runPersistentAgent } from "../worker/agent/persistence";
 import { blankSolution } from "./domain";
+import { retryAfter } from "../worker/agent/transport";
+import { runAgent } from "../worker/agent/controller";
 
 const files = readdirSync("migrations").filter(f => f.endsWith(".sql")).sort()
   .map(f => readFileSync("migrations/" + f, "utf8"));
@@ -28,6 +30,71 @@ beforeEach(() => {
 afterEach(() => { sql.close(); vi.unstubAllGlobals(); });
 
 function start() { return runPersistentAgent(db, "req", config, true); }
+
+it.each([503, 502, 504, 429, "UND_ERR_CONNECT_TIMEOUT", "EAI_AGAIN"])(
+  "reserves a new attempt before recovering from %s", async status => {
+    const mock = mockScience();
+    if (typeof status === "number") mock.mockResolvedValueOnce(new Response(null,
+      { status, headers: { "Retry-After": "0" } }));
+    else mock.mockRejectedValueOnce(new TypeError("connect", { cause: { code: status } }));
+    const id = await start();
+    expect(await loadExecution(db, "req", id!)).toMatchObject({ status: "awaiting_human_review",
+      data: { requests: 4, state: { calls: 8, tokens: 700 } } });
+    expect(sql.prepare("SELECT count(*) n FROM agent_activity WHERE kind='model_reserved'").get()?.n).toBe(8);
+    expect(mock.mock.calls.filter(([url]) => url.includes("googleapis.com"))).toHaveLength(8);
+  });
+
+it("can start structured planning on Cerebras after two Gemini 503s and use native tools", async () => {
+  const mock = mockProviderOutage("cerebras", 1);
+  const id = await runPersistentAgent(db, "req", { ...config, CEREBRAS_API_KEY: "private-c" }, true);
+  expect(await loadExecution(db, "req", id!)).toMatchObject({ status: "awaiting_human_review",
+    data: { state: { calls: 9, tokens: 700, provider: "cerebras" } } });
+  const requests = mock.mock.calls.filter(([url]) => url.includes("cerebras.ai")).map(([, init]) => JSON.parse(String(init.body)));
+  expect(requests[0]).toMatchObject({ model: "qwen-3.8-27b", response_format: { type: "json_schema" } });
+  expect(requests[1].tool_choice).toBe("required");
+  expect(JSON.stringify(requests)).not.toMatch(/private condition|private note|fixture-only|private-c|thoughtSignature/);
+});
+
+it("honors Retry-After and refuses to outlive the operation deadline", async () => {
+  expect(retryAfter("5", 0)).toBe(5000);
+  expect(retryAfter("Thu, 01 Jan 1970 00:00:05 GMT", 1000)).toBe(4000);
+  const mock = mockScience().mockResolvedValueOnce(new Response(null, { status: 429,
+    headers: { "Retry-After": "90" } }));
+  const id = await start();
+  expect(mock).toHaveBeenCalledTimes(1);
+  expect(await loadExecution(db, "req", id!)).toMatchObject({ status: "interrupted",
+    data: { state: { calls: 1, failure: "AI_RATE_LIMITED" } } });
+  expect(await start()).toBeNull();
+});
+
+it("stops after three unavailable providers and retains fenced state without credentials", async () => {
+  const mock = mockScience().mockImplementation(async () => new Response("private error", { status: 503 }));
+  const id = await runPersistentAgent(db, "req", { ...config, GROQ_API_KEY: "private-g", CEREBRAS_API_KEY: "private-c" }, true);
+  expect(mock.mock.calls.map(([url]) => new URL(url).hostname)).toEqual([
+    "generativelanguage.googleapis.com", "api.groq.com", "api.cerebras.ai"]);
+  expect(await loadExecution(db, "req", id!)).toMatchObject({ status: "interrupted",
+    data: { state: { calls: 3, provider: "cerebras", failure: "AI_UNAVAILABLE" } } });
+  expect(current().snapshot + JSON.stringify(sql.prepare("SELECT * FROM agent_activity").all()))
+    .not.toMatch(/fixture-only|private-g|private-c|private error/);
+  expect(await start()).toBeNull();
+});
+
+it.each([400, 401, 403, 404])("does not retry or switch on %s", async status => {
+  const calls = mockScience().mockResolvedValueOnce(new Response(null, { status }));
+  const id = await runPersistentAgent(db, "req", { ...config, GROQ_API_KEY: "private" }, true);
+  expect(calls).toHaveBeenCalledTimes(1);
+  expect((await loadExecution(db, "req", id!))?.data.state?.failure).toBe("AI_CONFIGURATION");
+});
+
+it.each([{ calls: 1 }, { durationMs: 500 }])("never resets the remaining reservation budget %o", async limits => {
+  const calls = mockScience().mockResolvedValueOnce(new Response(null, { status: 503 }));
+  const reservations: number[] = [];
+  const state = await runAgent(sample, config, { enabled: true, native: { permissions: ["local"], limits },
+    checkpoint: async (state, boundary) => { if (boundary === "model_reserved") reservations.push(state.calls); } });
+  expect(state?.phase).toBe("failed");
+  expect(calls).toHaveBeenCalledTimes(1);
+  expect(reservations).toEqual([1]);
+});
 function current() {
   return sql.prepare("SELECT * FROM agent_execution").get() as {id: string; snapshot: string; sequence: number};
 }

@@ -23,6 +23,17 @@ function show(lang: "en" | "ar", response: Response) {
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+it.each(["en", "ar"] as const)("shows recovery events and the selected provider in %s", async lang => {
+  const kinds = ["temporary_ai_interruption", "retrying_ai_request", "switching_to_backup_provider",
+    "continuing_assessment", "all_providers_temporarily_unavailable", "model_reserved"];
+  show(lang, Response.json({ ...data, events: kinds.map((kind, sequence) => ({
+    sequence, time: data.started, kind, ...(kind === "model_reserved" && { provider: "groq", model: "openai/gpt-oss-120b" }),
+  })) }));
+  expect(await screen.findByText("groq / openai/gpt-oss-120b")).toBeTruthy();
+  expect(screen.getByText(lang === "ar" ? /التحويل إلى مزود احتياطي/ : /switching to backup provider/)).toBeTruthy();
+  expect(screen.getByText(lang === "ar" ? /جميع المزودين/ : /all providers temporarily unavailable/)).toBeTruthy();
+});
+
 it.each(["en", "ar"] as const)("shows real plan history, cached citations and incomplete state in %s", async lang => {
   const ar = lang === "ar";
   show(lang, Response.json(data));

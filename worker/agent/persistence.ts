@@ -3,6 +3,7 @@ import { z } from "zod";
 import { publicInputSchema } from "../../src/domain";
 import type { AIConfig } from "../ai";
 import { runAgent, type AgentExecutionState, type Checkpoint } from "./controller";
+import { models } from "./transport";
 import { goalFor, limits, validatePlan, type AgentGoal } from "./plan";
 import { researchSchema } from "./planner";
 import { revisionSchema } from "./replanner";
@@ -150,7 +151,7 @@ export async function runPersistentAgent(db: D1Database, request: string, config
     const { events, ...progress } = state;
     const terminal = boundary === "terminal";
     const status: Status = !terminal ? "running" : state.phase === "awaiting_human_review"
-      ? "awaiting_human_review" : "failed";
+      ? "awaiting_human_review" : state.intervention ? "interrupted" : "failed";
     if (boundary === "model_reserved") {
       priorTokens = state.tokens;
       data.usageUncertain = true;
@@ -171,7 +172,10 @@ export async function runPersistentAgent(db: D1Database, request: string, config
     const delta: object[] = events.slice(cursor);
     const termination = terminal ? delta.pop() : undefined;
     if (data.pending) delta.push({ type: boundary, ...data.pending });
-    if (boundary === "model_reserved") delta.push({ type: boundary, attempt: state.calls });
+    if (boundary === "model_reserved") {
+      const provider = state.provider ?? "gemini";
+      delta.push({ type: boundary, attempt: state.calls, provider, model: models[provider] });
+    }
     for (const item of state.receipts.slice(receipts)) {
       const detail = { receipt: item.id, tool: item.name, outcome: item.outcome, evidence: item.evidenceIds };
       delta.push({ type: "tool_finished", ...detail });

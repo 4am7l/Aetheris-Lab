@@ -8,10 +8,11 @@ import { capabilities } from "../worker/agent/plan";
 import benchmark from "../tests/fixtures/methanol-dilution.json";
 import { blankSolution, publicInputSchema } from "./domain";
 import { testDatabase } from "../tests/d1";
-import { mockScience } from "../tests/mockScience";
+import { mockProviderOutage, mockScience } from "../tests/mockScience";
 import { digest, emit, summary, waitForOwner } from "../tests/remoteReview";
 import { defaultGeminiModel } from "../worker/gemini";
 import { diagnostic } from "../tests/geminiDiagnostic";
+import { models } from "../worker/agent/transport";
 import { onRequest } from "../admin/functions/api/admin/[[route]]";
 
 const files = readdirSync("migrations").filter(f => f.endsWith(".sql")).sort()
@@ -86,31 +87,44 @@ it("publishes only the reviewed autonomous draft through local D1 tracking", asy
       }
     }
     const live = process.env.AETHERIS_LIVE_TEST === "1";
-    const transport = { continuationAttempts: 0, signedAttempts: 0,
+    const transport = { continuationAttempts: 0, signedAttempts: 0, backupTurns: 0,
+      attempts: [] as { provider: string; model: string; status: number }[],
       continuations: 0, signedContinuations: 0, statuses: [] as number[] };
     if (live) {
       if (!process.env.AETHERIS_LOCAL_GEMINI_KEY) throw new Error("Missing local test key");
       env.AGENT_API_KEY = process.env.AETHERIS_LOCAL_GEMINI_KEY;
+      if (remote) {
+        env.GROQ_API_KEY = process.env.GROQ_API_KEY;
+        env.CEREBRAS_API_KEY = process.env.CEREBRAS_API_KEY;
+      }
       const send = globalThis.fetch;
       vi.stubGlobal("fetch", async (url: RequestInfo | URL, options?: RequestInit) => {
-        if (typeof url !== "string" || !url.startsWith("https://generativelanguage.googleapis.com/")
-          || typeof options?.body !== "string") return send(url, options);
+        if (typeof url !== "string" || typeof options?.body !== "string") return send(url, options);
+        const provider = url.startsWith("https://generativelanguage.googleapis.com/") ? "gemini"
+          : url === "https://api.groq.com/openai/v1/chat/completions" ? "groq"
+          : url === "https://api.cerebras.ai/v1/chat/completions" ? "cerebras" : null;
+        if (!provider) return send(url, options);
         // Observe forwarded history without retaining any request, signature or header.
         const continued = options.body.includes('"functionResponse"');
         const signed = continued && options.body.includes('"thoughtSignature"');
         if (continued) transport.continuationAttempts++;
         if (signed) transport.signedAttempts++;
         const response = await send(url, options);
+        transport.attempts.push({ provider, model: models[provider], status: response.status });
+        if (provider !== "gemini" && response.ok && JSON.parse(options.body).tools) transport.backupTurns++;
         transport.statuses.push(response.status);
         if (remote && !response.ok) {
           const info = await diagnostic(response.clone()).catch(() => ({ category: "UNREADABLE" }));
-          emit({ stage: "provider_error", request: transport.statuses.length, http: response.status,
+          emit({ stage: "provider_error", provider, request: transport.statuses.length, http: response.status,
             continued, signed, ...info });
         }
         if (response.ok && continued) transport.continuations++;
         if (response.ok && signed) transport.signedContinuations++;
         return response;
       });
+    } else if (process.env.AETHERIS_MOCK_OUTAGE === "1") {
+      env.GROQ_API_KEY = "test-groq";
+      mockProviderOutage();
     } else mockScience();
     const measure = process.env.AETHERIS_MEASURE_TEST === "1";
     let prepares = 0;
@@ -149,7 +163,8 @@ it("publishes only the reviewed autonomous draft through local D1 tracking", asy
       await login();
       const trace = await (await admin(path + "/activity")).json();
       if (remote) {
-        emit({ stage: "schedule", model: defaultGeminiModel, alternate, scheduleMs, scheduleQueries,
+        emit({ stage: "schedule", primary: defaultGeminiModel, alternate, scheduleMs, scheduleQueries,
+          nodeCpuUs: used.user + used.system, rss, endRss,
           transport, ...summary(trace) });
       } else console.info("Local schedule", JSON.stringify({ live, scheduleMs, scheduleQueries: measure ? scheduleQueries : null,
         nodeCpuUs: used.user + used.system, rss, endRss, status: trace.status, failure: trace.failure,
@@ -174,7 +189,10 @@ it("publishes only the reviewed autonomous draft through local D1 tracking", asy
       expect(log.revisions).toHaveLength(1);
       expect(log.receipts.some((r: { name: string }) => r.name === "niosh")).toBe(true);
     } else {
-      expect(transport.continuations).toBeGreaterThan(0);
+      if (transport.backupTurns) {
+        expect(log.events.some((e: { kind: string }) => e.kind === "switching_to_backup_provider")).toBe(true);
+        expect(transport.backupTurns + transport.continuations).toBeGreaterThan(1);
+      } else expect(transport.continuations).toBeGreaterThan(0);
       for (const [name, origin] of [["pubchemIdentity", "PubChem"], ["niosh", "CDC"]]) {
         expect(log.receipts).toContainEqual(expect.objectContaining({
           name, kind: "external", outcome: "success", evidence: expect.arrayContaining([expect.any(String)]),
@@ -250,12 +268,34 @@ it("publishes only the reviewed autonomous draft through local D1 tracking", asy
   } finally { await proxy.dispose(); }
 }, process.env.AETHERIS_REMOTE === "1" ? 850_000 : process.env.AETHERIS_LIVE_TEST === "1" ? 540_000 : 220_000);
 
+it("switches after PubChem without replay and keeps the scientifically validated draft private", async () => {
+  env.GROQ_API_KEY = "test-groq";
+  const mock = mockProviderOutage();
+  const { path, track } = await submit();
+  await schedule();
+  await login();
+  const log = await (await admin(path + "/activity")).json();
+  expect(log.status).toBe("awaiting_human_review");
+  expect(log.usage).toMatchObject({ calls: 9, tokens: 700, requests: 4 });
+  expect(log.events).toContainEqual(expect.objectContaining({ kind: "model_reserved", provider: "groq",
+    model: "openai/gpt-oss-120b" }));
+  expect(mock.mock.calls.filter(([u]) => u.includes("/property/"))).toHaveLength(1);
+  const backup = mock.mock.calls.filter(([u]) => u.includes("api.groq.com")).map(([, init]) => String(init.body));
+  expect(backup).toHaveLength(4);
+  expect(backup[0]).toContain("pubchemIdentity");
+  expect(backup[1]).toContain("json_schema");
+  expect(JSON.stringify(log) + backup.join("")).not.toMatch(/opaque-signature|thoughtSignature|fixture-only|test-groq/);
+  expect((await (await admin(path)).json()).report.scientificReport).toBeTruthy();
+  expect(await (await track()).json()).not.toHaveProperty("result");
+  expect(sql.prepare("SELECT count(*) AS n FROM public_review_decisions").get()?.n).toBe(0);
+});
+
 it.each(["timeout", "invalid", "unauthorized", "rate limited"])("stops %s before approval", async mode => {
   const mock = mockScience();
   if (mode === "timeout") mock.mockRejectedValueOnce(new DOMException("timeout", "TimeoutError"));
   else if (mode === "invalid") mock.mockResolvedValueOnce(Response.json({ candidates: [{ finishReason: "STOP",
     content: { parts: [{ text: "{}" }] } }], usageMetadata: { totalTokenCount: 1 } }));
-  else if (mode === "rate limited") mock.mockResolvedValueOnce(new Response(null, { status: 429 }));
+  else if (mode === "rate limited") mock.mockImplementation(async () => new Response(null, { status: 429 }));
   else {
     const original = mock.getMockImplementation()!;
     mock.mockImplementationOnce(original).mockResolvedValueOnce(Response.json({ candidates: [{ finishReason: "STOP",

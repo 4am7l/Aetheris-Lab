@@ -15,6 +15,8 @@ type Failure = AgentError["code"] | GeminiFailureCode;
 type Phase = "received" | "planning" | "plan_validated" | "executing" | "evaluating" | "replanning" | "validating"
   | "awaiting_human_review" | "failed" | "completed";
 export type AgentEvent =
+  | { type: "temporary_ai_interruption" | "retrying_ai_request" | "switching_to_backup_provider" |
+    "continuing_assessment" | "all_providers_temporarily_unavailable" | "recovery_budget_exhausted" }
   | { type: "evaluation_started" | "replanning_started" | "revision_generated" | "revision_validated"
       | "revision_rejected" | "plan_revised" | "execution_resumed" | "replanning_budget_exhausted" }
   | { type: "evidence_gap"; receipt: string }
@@ -24,6 +26,8 @@ export type AgentEvent =
   | { type: "step_started" | "step_completed" | "step_failed"; id: AgentStep["id"] };
 
 export interface AgentExecutionState {
+  provider?: keyof typeof import("./transport").models;
+  intervention?: boolean;
   initial?: { plan: AgentPlan; research: Research };
   revisions: Revision[];
   limitations: Limitation[];
@@ -100,7 +104,8 @@ export async function runAgent(raw: unknown, config: AIConfig, options: Options 
         abort.abort();
       }, Math.min(deadline - Date.now(), 30_000));
     });
-    const planner = options.planner ?? geminiPlanner(config);
+    const planner = options.planner ?? geminiPlanner(config, native && options.checkpoint
+      ? { state, deadline, budget: budget as NativeBudget, checkpoint: options.checkpoint } : undefined);
     const response = await Promise.race([planner({ goal, budget, native: Boolean(native),
       requestBytes: native ? (budget as NativeBudget).requestBytes : undefined }, abort.signal), timeout]);
     state.tokens = response.tokens;
