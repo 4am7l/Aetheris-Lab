@@ -1,3 +1,4 @@
+import { AgentActivity } from "./AgentActivity";
 import Button from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
 import MenuItem from "@mui/material/MenuItem";
@@ -250,6 +251,7 @@ function RequestReview({ id, csrfToken }: { id: string; csrfToken: string }) {
               </div>
             </section>
           </section>
+          {request.run?.provider === "autonomous-gemini" && <AgentActivity key={request.status} id={id} />}
           <AgentReport request={request} />
           {request.canRetry && request.run && <div>
             <Button variant="outlined" disabled={mutation.isPending}

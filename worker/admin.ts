@@ -9,6 +9,7 @@ import {
 } from "../src/review";
 import { supportedWasteSelection, type ReviewedWasteAssessment } from "../src/wasteAssessment";
 import type { Env } from "./index";
+import { activity } from "./agent/activity";
 import { providerFor } from "./ai";
 import { error, json, readJson } from "./http";
 
@@ -123,7 +124,7 @@ async function detail(env: Env, id: string) {
     } : null,
     approvedResult: row.approvedJson ? publicResultSchema.parse(JSON.parse(row.approvedJson)) : null,
     history: historyRows.results as AdminRequestDetail["history"],
-    canRetry: !row.archivedAt && row.status === "Pending Review" && env.AGENT_ENABLED === "true" &&
+    canRetry: row.provider !== "autonomous-gemini" && !row.archivedAt && row.status === "Pending Review" && env.AGENT_ENABLED === "true" &&
       (row.runStatus === "failed" || (row.runStatus === "unconfigured" && Boolean(providerFor(env)))),
   };
   return json(result);
@@ -151,13 +152,19 @@ async function decide(request: Request, env: Env, requestId: string, reviewer: s
     }
     const sources = uniqueSources([...selected, ...externalSources]);
     const draftRow = await env.DB.prepare(
-      `SELECT r.input_json, d.report_json FROM public_agent_runs a
+      `SELECT r.input_json, d.report_json, a.provider, a.status FROM public_agent_runs a
        JOIN public_requests r ON r.id = a.request_id
        LEFT JOIN public_assessment_drafts d ON d.run_id = a.id
        WHERE a.request_id = ? AND a.id = ?`,
-    ).bind(requestId, review.runId).first<{ input_json: string; report_json: string | null }>();
+    ).bind(requestId, review.runId).first<{ input_json: string; report_json: string | null; provider: string; status: string }>();
     const submission = draftRow && publicInputSchema.parse(JSON.parse(draftRow.input_json));
     const draft = draftRow?.report_json ? JSON.parse(draftRow.report_json) as PreliminaryReport : undefined;
+    if (draftRow?.provider === "autonomous-gemini") {
+      if (draftRow.status !== "completed" || !draft?.autonomous) return error("INCOMPLETE", 409);
+      if (draft.autonomous.limited && authored.classification !== "Insufficient information") {
+        return error("INCOMPLETE", 409);
+      }
+    }
     const references = scientificReferences(results, draft?.calculation);
     if (!wasteAssessment && needsWasteReview(submission ?? undefined, draft)) return error("WASTE_REVIEW_REQUIRED", 400);
 
@@ -212,7 +219,7 @@ async function retry(request: Request, env: Env, id: string, reviewer: string) {
      WHERE request_id = ? AND status = 'Pending Review' AND run_id = ? AND archived_at IS NULL AND EXISTS (
        SELECT 1 FROM public_agent_runs a
        WHERE a.id = public_request_workflow.run_id AND a.request_id = public_request_workflow.request_id AND
-       (a.status = 'failed' OR (a.status = 'unconfigured' AND ? = 1))
+       COALESCE(a.provider,'') != 'autonomous-gemini' AND (a.status = 'failed' OR (a.status = 'unconfigured' AND ? = 1))
      ) RETURNING status`,
   ).bind(new Date().toISOString(), reviewer, id, parsed.data.runId, providerFor(env) ? 1 : 0).first();
   return row ? json(row) : error("STALE_REVIEW", 409);
@@ -244,6 +251,10 @@ export async function admin(request: Request, env: Env, reviewer: string) {
   const route = /^\/api\/admin\/requests\/([^/]+)(?:\/(.+))?$/.exec(url.pathname);
   if (!route || !publicRequestIdSchema.safeParse(route[1]).success) return error("NOT_FOUND", 404);
   const [, id, action] = route;
+  if (action === "activity" && request.method === "GET") {
+    const result = await activity(env.DB, id);
+    return result ? json(result) : error("NOT_FOUND", 404);
+  }
   if (!action && request.method === "GET") return detail(env, id);
   if (action === "decision" && request.method === "POST") return decide(request, env, id, reviewer);
   if (action === "retry" && request.method === "POST") return retry(request, env, id, reviewer);

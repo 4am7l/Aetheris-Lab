@@ -4,10 +4,20 @@ import { defaultGeminiModel, geminiProvider } from "./gemini";
 import { readBytes } from "./http";
 
 export interface AIConfig {
+  GROQ_API_KEY?: string;
+  CEREBRAS_API_KEY?: string;
   AI_PROVIDER?: string;
   AI_MODEL?: string;
   AGENT_API_KEY?: string;
   AGENT_SYSTEM_PROMPT?: string;
+}
+
+export function autonomousGeminiKey(config: AIConfig) {
+  const provider = config.AI_PROVIDER?.trim() || "gemini";
+  const model = config.AI_MODEL?.trim() || defaultGeminiModel;
+  return provider === "gemini" && model === defaultGeminiModel
+    ? config.AGENT_API_KEY?.trim() || null
+    : null;
 }
 
 export function providerFor(config: AIConfig) {

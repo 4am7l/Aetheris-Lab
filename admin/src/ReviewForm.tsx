@@ -13,6 +13,7 @@ import { ReviewerSources } from "./ReviewerSources";
 import { WasteAssessmentEditor } from "./WasteAssessmentEditor";
 import { prepareWasteReview } from "./wasteText";
 import { useAdminText as useText } from "./text";
+import { useLanguage } from "../../src/text";
 import { Notice } from "../../src/ui";
 
 type Draft = Record<"conditions" | "hazards" | "incompatibilities" | "storage" | "container" | "limitations", string>;
@@ -31,7 +32,10 @@ export function ReviewForm({ request, busy, onSubmit }: {
   onSubmit: (body: unknown) => void;
 }) {
   const t = useText();
-  const [decision, setDecision] = useState<ReviewDecision>("Approved");
+  const lang = useLanguage();
+  const incomplete = request.run?.provider === "autonomous-gemini" &&
+    (request.run.status !== "completed" || !request.report?.autonomous);
+  const [decision, setDecision] = useState<ReviewDecision>(incomplete ? "Needs More Information" : "Approved");
   const [notes, setNotes] = useState("");
   const [fields, setFields] = useState<Draft>({
     conditions: "", hazards: "", incompatibilities: "", storage: "", container: "", limitations: "",
@@ -71,11 +75,14 @@ export function ReviewForm({ request, busy, onSubmit }: {
   return (
     <section className="panel admin-section">
       <h2>{t("reviewDecision")}</h2>
+      {request.report?.autonomous?.limited && <Notice kind="warning">{lang === "ar"
+        ? "توجد ثغرات في الأدلة. يقتصر النشر على نتيجة «معلومات غير كافية»."
+        : "Evidence gaps limit publication to an Insufficient information result."}</Notice>}
       <form onSubmit={submit} className="admin-form">
         <fieldset className="request-fields admin-form" disabled={busy}>
           <TextField select fullWidth label={t("reviewDecision")} value={decision}
             onChange={(event) => { setDecision(event.target.value as ReviewDecision); setInvalid(false); }}>
-            <MenuItem value="Approved">{t("approveAction")}</MenuItem>
+            <MenuItem disabled={incomplete} value="Approved">{t("approveAction")}</MenuItem>
             <MenuItem value="Rejected">{t("rejectAction")}</MenuItem>
             <MenuItem value="Needs More Information">{t("moreInfoAction")}</MenuItem>
           </TextField>
@@ -87,7 +94,8 @@ export function ReviewForm({ request, busy, onSubmit }: {
               <p className="muted">{t("publicationText")}</p>
               <TextField select fullWidth label={t("resultClassification")} value={classification}
                 onChange={(event) => setClassification(event.target.value as PublicResult["classification"])}>
-                {finalResultSchema.shape.classification.options.map((option) => (
+                {finalResultSchema.shape.classification.options.filter(option =>
+                  !request.report?.autonomous?.limited || option === "Insufficient information").map((option) => (
                   <MenuItem key={option} value={option}>{t(resultLabel[option])}</MenuItem>
                 ))}
               </TextField>

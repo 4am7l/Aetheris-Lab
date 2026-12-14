@@ -1,14 +1,15 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import { publicInputSchema } from "../src/domain";
 import type { AgentStatus, Evidence, PreliminaryReport } from "../src/review";
-import { providerFor, type AIConfig } from "./ai";
+import { autonomousGeminiKey, providerFor, type AIConfig } from "./ai";
+import { processAutonomous } from "./agent/assessment";
 import { calculate } from "./chemistry";
 import { GeminiFailure, geminiTimeoutMs } from "./gemini";
 import { assembleScientificReport, scientificContext } from "./scientificReport";
 import { scientificSources } from "./sources";
 import { assembleWasteDraft } from "./wasteAssessment";
 
-type AgentEnv = AIConfig & { DB: D1Database; AGENT_ENABLED?: string };
+type AgentEnv = AIConfig & { DB: D1Database; AGENT_ENABLED?: string; AUTONOMOUS_AGENT_ENABLED?: string };
 type End = Exclude<AgentStatus, "running">;
 // The lease covers bounded source requests, the provider deadline and D1 writes.
 const leaseMs = 4 * 60_000;
@@ -53,25 +54,37 @@ export async function processNextRequest(env: AgentEnv) {
   if (!env.DB || env.AGENT_ENABLED !== "true") return;
   const db = env.DB;
   const provider = providerFor(env);
+  const autonomous = env.AUTONOMOUS_AGENT_ENABLED === "true";
   const reclaimAt = new Date().toISOString();
   // Reclaim abandoned runs as failures. All stale writes are fenced by run ID and lease.
-  await db.prepare(
+  const reclaim = db.prepare(
     `UPDATE public_agent_runs SET status = 'failed', finished_at = ?, failure_code = 'LEASE_EXPIRED'
      WHERE status = 'running' AND lease_until <= ?`,
-  ).bind(reclaimAt, reclaimAt).run();
+  ).bind(reclaimAt, reclaimAt);
 
+  // A configuration error must not consume the one autonomous attempt or run a different provider.
+  if (autonomous && !autonomousGeminiKey(env)) {
+    await reclaim.run();
+    return;
+  }
   const startedAt = new Date();
   const leaseUntil = startedAt.getTime() + leaseMs;
   const runId = crypto.randomUUID();
-  const run = await db.prepare(
+  const claim = db.prepare(
     `INSERT INTO public_agent_runs (id, request_id, status, started_at, lease_until, provider, model)
      SELECT ?, request_id, 'running', ?, ?, ?, ? FROM public_request_workflow
      WHERE status = 'Submitted' AND archived_at IS NULL
      ORDER BY updated_at, request_id LIMIT 1
      RETURNING request_id AS requestId`,
   ).bind(runId, startedAt.toISOString(), new Date(leaseUntil).toISOString(),
-    provider?.name ?? null, provider?.model ?? null).first<{ requestId: string }>();
+    autonomous ? "autonomous-gemini" : provider?.name ?? null, provider?.model ?? null);
+  const [, claimed] = await db.batch<{ requestId: string }>([reclaim, claim]);
+  const run = claimed.results[0];
   if (!run) return;
+  if (autonomous) {
+    await processAutonomous(db, env, run.requestId, runId, startedAt.getTime());
+    return;
+  }
 
   let status: End = provider ? "completed" : "unconfigured";
   let failure: string | null = null;

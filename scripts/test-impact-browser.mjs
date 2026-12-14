@@ -128,7 +128,11 @@ async function checkPublicFields(page, originals) {
   await homeSearch.fill("Ethanol");
   await homeSearch.press("Enter");
   const librarySearch = page.getByRole("searchbox", { name: "Search library" });
+  // Wait for the outgoing route to unmount before checking focus.
+  await page.waitForFunction(() => !document.querySelector(".home-search") &&
+    document.querySelector("#main > div")?.style.opacity === "1" && document.querySelector(".catalog-row"));
   await librarySearch.waitFor();
+  await page.waitForTimeout(600);
   assert.equal(await librarySearch.inputValue(), "Ethanol");
   await materialFocus(librarySearch);
   await page.keyboard.press("Tab");
@@ -161,7 +165,11 @@ async function checkPublicFields(page, originals) {
 
   for (const { id, nameAr, nameEn, cas, formula } of originals) {
     for (const term of [nameAr, nameEn, cas, formula.replace(/\d/g, digit => "₀₁₂₃₄₅₆₇₈₉"[Number(digit)])]) {
+      // Confirm each controlled input update before replacing it with the next search.
+      // Chromium throttles rapid history replacements.
+      await page.waitForTimeout(120);
       await librarySearch.fill(term);
+      await page.waitForURL(url => url.searchParams.get("q") === term);
       await page.locator(`.catalog-row[href="/library/${id}"]`).waitFor();
     }
   }
