@@ -1,3 +1,4 @@
+import { GreenSummary } from "./GreenSummary";
 import { useState } from "react";
 import { Button } from "@mui/material";
 import { useQuery } from "@tanstack/react-query";
@@ -22,7 +23,7 @@ function AssessmentImpactSection({ id, api, scope }: { id: string; api: LabApi; 
   });
   const data = query.isError ? undefined : query.data;
   return <section className="panel impact-panel">
-    <h2>{t("Assessment impact", "أثر التقييم")}</h2>
+    <details open={scope==="platform"}><summary>{t("Reviewed statistics and impact PDF","الإحصاءات المراجعة وتقرير الأثر PDF")}</summary>
     <FormError error={query.error || exportError} />
     {query.isPending && <p role="status">{t("Loading statistics…", "جارٍ تحميل الإحصاءات…")}</p>}
     {data && <>
@@ -40,14 +41,16 @@ function AssessmentImpactSection({ id, api, scope }: { id: string; api: LabApi; 
         }}>{t("Download impact PDF", "تنزيل تقرير الأثر PDF")}</Button>
       </div>
     </>}
-  </section>;
+  </details></section>;
 }
 
-export function ReceiptImpact({ id }: { id: string }) {
+export function ReceiptImpact({ id, approved }: { id: string; approved:boolean }) {
   const token = getTrackingToken(id);
-  return token ? <AssessmentImpactSection id={id} api={labApi("/api/impact", { token })} scope="receipt" /> : null;
+  if(!token) return null;
+  const api=labApi("/api/impact",{token});
+  return <><GreenSummary key={id} id={id} api={api} owner/>{approved&&<AssessmentImpactSection id={id} api={api} scope="receipt" />}</>;
 }
 
-export function ReviewImpact({ id, api }: { id: string; api: LabApi }) {
-  return <AssessmentImpactSection id={id} api={api} scope="platform" />;
+export function ReviewImpact({ id, api, approved }: { id: string; api: LabApi; approved:boolean }) {
+  return <><GreenSummary id={id} api={api}/>{approved&&<AssessmentImpactSection id={id} api={api} scope="platform" />}</>;
 }

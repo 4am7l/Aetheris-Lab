@@ -275,12 +275,12 @@ function RequestReview({ id, csrfToken }: { id: string; csrfToken: string }) {
               <p dir="auto">{request.review.notes}</p>
             </section>
           )}
-          {request.approvedResult && <>
-            <ApprovedResultPanel result={request.approvedResult} />
+          <>
+            {request.approvedResult&&<ApprovedResultPanel result={request.approvedResult} />}
             <Suspense fallback={<p role="status">{t("loading")}</p>}>
-              <ReviewImpact id={id} api={labApi("/api/admin/impact", { csrf: csrfToken })} />
+              <ReviewImpact approved={!!request.approvedResult} id={id} api={labApi("/api/admin/impact", { csrf: csrfToken })} />
             </Suspense>
-          </>}
+          </>
           <section className="panel admin-section">
             <h2>{t("history")}</h2>
             {!request.history.length && <p>{t("noHistory")}</p>}

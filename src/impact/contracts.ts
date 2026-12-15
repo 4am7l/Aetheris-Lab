@@ -74,6 +74,7 @@ export interface AssessmentImpactValues {
   carbon: number | null; verifiedCarbon: number | null;
 }
 export interface AssessmentImpact extends AssessmentImpactValues {
+  green?:import("./green").GreenRecord;
   id: string; date: string; completedAt: string | null; status: PublicRequestStatus; names: string[];
 }
 export interface AssessmentStatistics extends AssessmentImpact {
@@ -95,6 +96,7 @@ export interface ImpactLog extends AssessmentImpact {
   reviewRequired: boolean; findings: string[];
 }
 export interface ImpactOverview {
+  green?:import("./green").GreenRecord[];
   totals: ImpactTotals;
   series: ImpactBucket[];
   actions: { label: string; count: number }[];

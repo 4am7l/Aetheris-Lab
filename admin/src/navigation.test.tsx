@@ -87,6 +87,9 @@ it("opens a read-only assessment breakdown from the authenticated sustainability
       classification: "Insufficient information", conditions: "", hazards: [], incompatibilities: [],
       storage: "", container: "", limitations: [], sources: [], reviewedAt: createdAt,
     } });
+    if (url === "/api/admin/impact/green/first") return Response.json({
+      liters:0.25, material:1, cost:1.25, carbon:0.02, lines:[], approved:true, action:null,
+    });
     if (url === "/api/admin/impact/operations/first") return Response.json({
       ...row, assessed: { liters: 0.25, kilograms: null }, fixedGuide: [],
     });
@@ -97,6 +100,7 @@ it("opens a read-only assessment breakdown from the authenticated sustainability
   const link = screen.getByRole("link", { name: /Sample · Water/ });
   fireEvent.click(link);
   expect(await screen.findByRole("heading", { name: "Verified real-world outcomes" })).toBeTruthy();
+  expect(await screen.findByText("1.25 JOD")).toBeTruthy();
   expect(screen.getByText("4.000 JOD")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /submit for verification|save estimate/i })).toBeNull();
   expect(fetchMock.mock.calls.filter(([path]) => String(path).startsWith("/api/admin/impact"))

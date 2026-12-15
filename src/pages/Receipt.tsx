@@ -141,7 +141,7 @@ export default function Receipt() {
       {saved && !tracking.isError && tracking.data?.status === "Approved" ? (
         <>
           <ApprovedResultPanel result={tracking.data.result} />
-          <ReceiptImpact id={tracking.data.id} />
+
         </>
       ) : (
         <div className="result-locked">
@@ -151,6 +151,7 @@ export default function Receipt() {
             : receipt?.status === "Needs More Information" ? "receiptNeedsMore" : "reviewText")}</p>
         </div>
       )}
+      {saved && !tracking.isError && tracking.data && <ReceiptImpact id={tracking.data.id} approved={tracking.data.status==="Approved"}/>}
     </div>
   );
 }

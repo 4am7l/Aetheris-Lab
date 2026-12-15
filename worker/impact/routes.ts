@@ -1,3 +1,4 @@
+import { greenOperation } from "./green";
 import type { Env } from "../index";
 import { error, json } from "../http";
 import { referenceId } from "../../src/impact/model";
@@ -29,6 +30,8 @@ export async function publicImpact(request: Request, env: Env) {
   if (route === "/pairs" && request.method === "GET") return pairEvidence(request, DB);
   const reference = request.method === "GET" ? knowledgeRoute(route, url) : null;
   if (reference) return reference;
+  const green = /^\/green\/([^/]+)$/.exec(route)?.[1];
+  if (green && ["GET","POST"].includes(request.method)) return greenOperation(request, DB, green);
   const operation = /^\/operations\/([^/]+)$/.exec(route)?.[1];
   if (operation && request.method === "GET") return readAssessmentStatistics(request, DB, operation);
   if (route === "/personal") return request.method === "POST" ? receiptStatistics(request, DB) : error("METHOD_NOT_ALLOWED", 405, { Allow: "POST" });
@@ -48,6 +51,8 @@ export async function publicImpact(request: Request, env: Env) {
 export async function managedImpact(request: Request, env: Env, route: string, scope: Scope) {
   const { DB } = env;
   const read = request.method === "GET";
+  const green = /^\/green\/([^/]+)$/.exec(route)?.[1];
+  if (green && read && scope.global) return greenOperation(request, DB, green, true);
   const write = request.method === "POST";
   const url = new URL(request.url);
   const reference = read ? knowledgeRoute(route, url) : null;

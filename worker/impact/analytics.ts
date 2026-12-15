@@ -1,4 +1,5 @@
 import type { D1Database } from "@cloudflare/workers-types";
+import { greenRows } from "./green";
 import { z } from "zod";
 import type { AssessmentImpact, ImpactBucket, ImpactLog, ImpactOverview, ImpactTotals } from "../../src/impact/contracts";
 import { activityKinds, currencyPrecision, impactStates, referenceId } from "../../src/impact/model";
@@ -194,7 +195,7 @@ function toAssessment(row: LogRow): AssessmentImpact {
 export async function singleAssessmentStatistics(db: D1Database, requestId: string) {
   const { base, args } = dataset({ requestId }, filters.parse({}));
   const row = await db.prepare(`WITH base AS ${base} ${log}`).bind(...args).first<LogRow>();
-  return row ? toAssessment(row) : null;
+  return row ? {...toAssessment(row),green:(await greenRows(db,base,args))[0]?.summary} : null;
 }
 
 export async function receiptStatistics(request: Request, db: D1Database) {
@@ -204,7 +205,8 @@ export async function receiptStatistics(request: Request, db: D1Database) {
   const proofs = await Promise.all([...pairs.values()].map(async ({ id, receipt }) => ({ id, proof: await digest(receipt) })));
   const { base, args } = dataset({ receipts: JSON.stringify(proofs) }, filters.parse({}));
   const rows = await db.prepare(`WITH base AS ${base} ${log} ORDER BY date DESC, id DESC`).bind(...args).all<LogRow>();
-  return json({ assessments: rows.results.map(toAssessment) });
+  const green = new Map((await greenRows(db,base,args)).map(item=>[item.id,item.summary]));
+  return json({ assessments: rows.results.map(row=>({...toAssessment(row), green:green.get(row.id)})) });
 }
 
 export async function analytics(db: D1Database, url: URL, subject: Scope, format: "json" | "csv") {
@@ -252,6 +254,7 @@ export async function analytics(db: D1Database, url: URL, subject: Scope, format
     ({ ...totals(row), period: row.period }));
   const logRecords = (history.results as unknown as LogRow[]).slice(0, 50).map(logRow);
   const output: ImpactOverview = {
+    green: (await greenRows(db,base,args)).map(item=>item.summary),
     totals: totals(records<Record<string, number | null>>("aggregate")[0]),
     series, actions: records("actions"), chemicals: records("chemicals"),
     categories: records("categories"), incompatibilities: records("incompatibilities"),

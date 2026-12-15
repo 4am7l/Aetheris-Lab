@@ -1,3 +1,4 @@
+import { GreenTotals } from "./GreenSummary";
 import { useState, type FormEvent } from "react";
 import { Button } from "@mui/material";
 import { useQuery } from "@tanstack/react-query";
@@ -91,6 +92,7 @@ export function Dashboard({ api, directory }: { api: LabApi; directory: Organiza
     <FormError error={query.error || exportError} />
     {data && totals && <>
       <h3>{t("Cumulative totals", "المجاميع التراكمية")}</h3>
+      {data.green && <GreenTotals rows={data.green}/> }
       <MetricCards items={[
         { title: t("Assessments", "التقييمات"), value: totals.assessments },
         { title: t("Completed assessments", "التقييمات المكتملة"), value: totals.completed },

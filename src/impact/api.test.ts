@@ -664,6 +664,19 @@ describe("reviewed calculations and outcomes", () => {
 });
 
 describe("fixed source reference rates", () => {
+  it("counts an explicit receipt action once and keeps guide estimates separate", async () => {
+    const receipt=await submit("Sodium hydroxide",{cas:"1310-73-2",formula:"NaOH",concentration:"1"});
+    const path=base+"/green/"+receipt.id;
+    const confirm={action:"prevented",confirmed:true};
+    expect((await call(path, confirm)).status).toBe(404);
+    expect((await call(path, confirm, receipt.trackingToken)).status).toBe(409);
+    approve(receipt.id,"Incompatible");
+    const read=()=>call(path,undefined,receipt.trackingToken).then(r=>r.json());
+    expect(await read()).toMatchObject({cost:1.25,liters:0.75,carbon:0.02,partial:true,action:null,incompatible:true});
+    for(let i=0;i<2;i++) expect((await call(path,confirm,receipt.trackingToken)).status).toBe(200);
+    expect((await outcome()).green?.filter(r=>r.action)).toHaveLength(1);
+    expect((await outcome()).totals.confirmedActions).toBe(0);
+  });
   it("keeps all 25 original strings and units and accepts independent additional chemicals", async () => {
     const rows = () => db.prepare("SELECT * FROM fixed_guide_reference ORDER BY rowNumber").all();
     const original = rows();

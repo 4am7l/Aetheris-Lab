@@ -1,3 +1,4 @@
+import { GreenTotals } from "./GreenSummary";
 import { Button } from "@mui/material";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -86,7 +87,8 @@ export default function Personal() {
       <FormError error={query.error} />
       {data && summary && <>
         <h2>{t("Cumulative totals", "المجاميع التراكمية")}</h2>
-        <MetricCards items={[
+        <GreenTotals rows={data.flatMap(r=>r.green?[r.green]:[])}/>
+      <MetricCards items={[
           { title: t("Tracked assessments", "التقييمات المتابَعة"), value: data.length },
           { title: t("Approved assessments", "التقييمات المعتمدة"), value: data.filter(({ status }) => status === "Approved").length },
         ]} />

@@ -10,7 +10,7 @@ import { formulaKey, type Stocks } from "./quantities";
 
 type Side = FixedGuideEstimate["side"];
 const sides = ["A", "B"] as const;
-type GuideRow = Omit<FixedGuideEstimate, "side" | "materialId" | "decisionId" | "status" | "assessedVolume" |
+export type GuideRow = Omit<FixedGuideEstimate, "side" | "materialId" | "decisionId" | "status" | "assessedVolume" |
   "reviewedMatch" | "inputEstimate" | "actionEstimate" | "canReviewMatch"> & {
   id: string; price: number; factor: number; formula: string;
 };
@@ -27,7 +27,7 @@ function includesValue(value: number, lower: string, upper?: string) {
   return Number.isFinite(value) && value >= Number(lower) && value <= Number(upper ?? lower);
 }
 
-function formulationMatch(solution: Solution, reference: GuideRow): "match" | "review" | "different" {
+export function formulationMatch(solution: Solution, reference: GuideRow): "match" | "review" | "different" {
   if (solution.state === "Solid" || solution.state === "Gas") return "different";
   const submittedFormula = formulaKey(solution.formula);
   const guideFormula = formulaKey(reference.formula);
