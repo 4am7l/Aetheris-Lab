@@ -1,3 +1,4 @@
+import { Fold } from "../../src/components/Assessment";
 import { useQuery } from "@tanstack/react-query";
 import { useLanguage } from "../../src/text";
 import { adminActivity } from "./api";
@@ -44,7 +45,7 @@ export function AgentActivity({ id }: { id: string }) {
   });
   const data = query.data;
   return <section className="panel admin-section agent-activity">
-    <h2>{t("Agent activity", "نشاط الوكيل")}</h2>
+    <Fold icon="construction" title={t("Autonomous agent activity", "نشاط الوكيل المستقل")} count={data?.events.length}>
     {query.isPending && <p role="status">{t("Loading activity…", "جارٍ تحميل النشاط…")}</p>}
     {query.isError && <p role="alert">{t("Activity unavailable", "النشاط غير متاح")}{" "}
       <button type="button" className="text-link" onClick={() => void query.refetch()}>{t("Retry", "إعادة المحاولة")}</button></p>}
@@ -58,14 +59,14 @@ export function AgentActivity({ id }: { id: string }) {
       {data.pending && <p>{t("Unconfirmed", "غير مؤكد")} · {label(data.pending)}</p>}
       {data.failure && <p>{data.failure}</p>}
       {data.limitations.map((value, i) => <p key={i}>{label(value)}</p>)}
-      {data.initial && <details><summary>{t("Initial plan", "الخطة الأولية")}</summary>
-        {data.initial.plan.steps.map(s => <p key={s.id}>{s.id} · {label(s.capability)} · {s.input}</p>)}</details>}
-      {data.plan && <div><h3>{t("Current plan", "الخطة الحالية")}</h3>
+      {data.initial && <Fold title={t("Initial plan", "الخطة الأولية")}>
+        {data.initial.plan.steps.map(s => <p key={s.id}>{s.id} · {label(s.capability)} · {s.input}</p>)}</Fold>}
+      {data.plan && <Fold title={t("Current plan", "الخطة الحالية")}>
         {data.plan.steps.map(s => <p key={s.id}>{s.id} · {label(s.capability)} · {s.input} · {
           data.completed.includes(s.id) ? t("Complete", "مكتملة") : t("Pending", "معلقة")}</p>)}
-        {data.research && <p>A · {label(data.research.a)} / B · {label(data.research.b)}</p>}</div>}
-      {data.revisions.map(r => <p key={r.id}>{t("Revision", "تعديل")} {r.id} · {label(r.trigger)} → {label(r.change.require)} · {r.change.input}</p>)}
-      <h3>{t("Tool results", "نتائج الأدوات")}</h3>
+        {data.research && <p>A · {label(data.research.a)} / B · {label(data.research.b)}</p>}</Fold>}
+      <Fold title={t("Revisions and recovery","التعديلات والاسترداد")} count={data.revisions.length}>{data.revisions.map(r => <p key={r.id}>{t("Revision", "تعديل")} {r.id} · {label(r.trigger)} → {label(r.change.require)} · {r.change.input}</p>)}
+      </Fold><Fold title={t("Tool results", "نتائج الأدوات")} count={data.receipts.length}>
       {!data.receipts.length && <p>{t("No completed operations", "لا عمليات مكتملة")}</p>}
       {data.receipts.map((r, i) => <div className="activity-entry" key={i}>
         <strong>{label(r.name)} · {r.input} · {label(r.outcome)}</strong>
@@ -77,12 +78,16 @@ export function AgentActivity({ id }: { id: string }) {
         {data.evidence.filter(e => r.evidence.includes(e.id)).map(e =>
           <p key={e.id}><a className="text-link" href={e.url} target="_blank" rel="noreferrer">{e.source} · <bdi>{e.title}</bdi></a></p>)}
       </div>)}
-      <p>{t("AI attempts", "محاولات الذكاء الاصطناعي")} {data.usage.calls ?? 0} · HTTP {data.usage.requests ?? 0} · {t("Functions", "الدوال")} {data.usage.functions ?? 0}
+      </Fold>
+      <Fold title={t("Model and provider activity","نشاط النماذج والمزودين")}>
+        {data.events.filter(e=>e.provider).map(e=><p key={e.sequence}>{date(e.time)} · {e.provider} / {e.model} · {label(e.kind)}</p>)}
+      </Fold>
+      <Fold title={t("Usage","الاستهلاك")}><p>{t("AI attempts", "محاولات الذكاء الاصطناعي")} {data.usage.calls ?? 0} · HTTP {data.usage.requests ?? 0} · {t("Functions", "الدوال")} {data.usage.functions ?? 0}
         {" · "}{t("Tokens", "الرموز")} {data.usage.tokens ?? 0}{data.usage.uncertain && " + ?"}</p>
-      <details><summary>{t("Recent events", "الأحداث الأخيرة")}</summary>
+      </Fold><Fold title={t("Recent events", "الأحداث الأخيرة")}>
         <ol>{data.events.map(e => <li key={e.sequence}><time dateTime={e.time}>{date(e.time)}</time>
           {" · "}{label(e.kind)} {e.provider && <bdi>{e.provider} / {e.model}</bdi>} {e.tool && label(e.tool)} {e.outcome && label(e.outcome)}</li>)}</ol>
-      </details>
+      </Fold>
     </>}
-  </section>;
+  </Fold></section>;
 }

@@ -1,3 +1,4 @@
+import { Fold } from "../components/Assessment";
 import { useState } from "react";
 import { Button } from "@mui/material";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -73,7 +74,7 @@ export function GreenSummary({id,api,owner=false}:{id:string;api:LabApi;owner?:b
       {d.lines.map(l=><div key={l.side}>{l.liters===null?l.side+t(" · Measured liquid volume missing."," · ينقص حجم السائل المقاس."):
         l.cost===null?l.side+t(" · No matching formulation or price. Volume only."," · لا توجد تركيبة أو تسعيرة مطابقة. احتُسب الحجم فقط."):
         !l.matched?l.side+t(" · Guide price scenario only. Concentration or formulation is unconfirmed for carbon."," · تقدير سعري فقط. التركيز أو التركيبة غير مؤكدة لحساب الكربون."):""}</div>)}</div>}
-      <details className="impact-details"><summary>{t("Prices, assumptions and calculations","الأسعار والافتراضات وطريقة الحساب")}</summary>
+      <Fold icon="science" title={t("Prices, assumptions and calculations","الأسعار والافتراضات وطريقة الحساب")}>
       {d.lines.map(l=><div key={l.side}><h4>{l.side} · <bdi>{l.name}</bdi> · {format(l.liters,"L")}</h4>
       {l.rate!==undefined&&<>
         {!l.matched && <p>{t("Illustrative price for the guide formulation only. The submitted concentration or grade has not been matched.","سعر استرشادي لتركيبة الدليل فقط. لم تُثبت مطابقة التركيز أو الدرجة المدخلة.")}</p>}
@@ -84,7 +85,7 @@ export function GreenSummary({id,api,owner=false}:{id:string;api:LabApi;owner?:b
       <p>{t("Scenario assumes all documented liquid would be discarded and replaced. Sum liters × (purchase + disposal). Carbon uses only matched guide factors. Guide rates are provisional. Without retail pricing, material is the combined rate less modeled disposal.",
       "يفترض السيناريو التخلص من كامل حجم السوائل الموثق واستبداله. نجمع حاصل ضرب اللترات في مجموع سعري الشراء والتخلص. الكربون لعوامل الدليل المطابقة فقط. قيم الدليل تقديرية. عند غياب سعر التجزئة تُقدّر قيمة المادة بطرح تكلفة التخلص المفترضة من سعر الدليل الإجمالي.")}</p>
       <p><a href="https://jfranews.com.jo/article/383034" target="_blank" rel="noreferrer">{t("Historical Jordan fee scenario","سيناريو الرسوم الأردنية التاريخية")}</a> · {t("296 JOD/t organic, 173 inorganic liquid. Water-equivalent 1 kg/L for comparison only, not actual density or a current quote.","296 دينارًا للطن العضوي و173 للسائل غير العضوي. مكافئ مائي 1 كغ/لتر للمقارنة فقط، وليس كثافة فعلية أو عرض سعر حاليًا.")}</p>
-      </details>
+      </Fold>
       {d.action?<p role="status"><strong>{d.action==="reused"?t("Safe reuse confirmed by user","أكد المستخدم إعادة الاستخدام الآمن"):t("Waste prevention confirmed by user","أكد المستخدم منع الهدر")}</strong> · {t("Values remain estimates.","تبقى القيم تقديرية.")}</p>:
       owner&&d.approved&&d.lines.every(l=>l.liters)&&<fieldset className="impact-details">
         <legend>{t("Optional confirmation of a past action","تأكيد اختياري لإجراء سابق")}</legend>

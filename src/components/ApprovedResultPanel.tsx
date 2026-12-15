@@ -2,64 +2,66 @@ import { useLanguage, useText } from "../text";
 import type { PublicResult } from "../domain";
 import { resultLabel } from "../reviewText";
 import { scientificLabels } from "../scientificLabels";
-import { Icon, Notice } from "../ui";
+import { Notice } from "../ui";
 import { WasteAssessmentSection } from "./WasteAssessmentSection";
+import { Controls, Fold } from "./Assessment";
 
-export function ApprovedResultPanel({ result }: { result: PublicResult }) {
+export function ApprovedResultPanel({ result, admin = false }: { result: PublicResult; admin?: boolean }) {
   const t = useText();
   const language = useLanguage();
-  return (
-    <section className="approved-result panel">
-      <span className="eyebrow">{t("expertResult")}</span>
-      <h2>{t(resultLabel[result.classification])}</h2>
-      <Notice kind="warning">{t("approval")}</Notice>
-      <div className="detail-grid">
-        <section>
-          <h3>{t("documentedConditions")}</h3>
-          <p dir="auto">{result.conditions}</p>
-        </section>
-        {([[result.hazards, "hazards"], [result.incompatibilities, "incompatibilities"]] as const)
-          .filter(([items]) => items.length > 0).map(([items, key]) => (
-            <section key={key}>
-              <h3>{t(key)}</h3>
-              <ul>{items.map((item, index) => <li key={index} dir="auto">{item}</li>)}</ul>
-            </section>
-          ))}
-        <section>
-          <h3>{t("storage")}</h3>
-          <p dir="auto">{result.storage}</p>
-          <p dir="auto">{result.container}</p>
-        </section>
-      </div>
-      <h3>{t("limitations")}</h3>
-      <ul>{result.limitations.map((item, index) => <li key={index} dir="auto">{item}</li>)}</ul>
-      {result.scientificReport && <section>
-        <h3>{t("reviewedScientificReport")}</h3>
-        {result.scientificReport.map(({ topic, en, ar, sources }) => <section key={topic}>
-          <h4>{scientificLabels[topic][language]}</h4>
-          <p dir={language === "ar" ? "rtl" : "ltr"} style={{ whiteSpace: "pre-line" }}>{language === "ar" ? ar : en}</p>
-          {sources.length > 0 && <ul>{sources.map(({ url, title }) =>
-            <li key={url}><a href={url} target="_blank" rel="noreferrer" className="text-link"><bdi>{title}</bdi></a></li>
-          )}</ul>}
-        </section>)}
-      </section>}
-      {result.wasteAssessment && <WasteAssessmentSection assessment={result.wasteAssessment} />}
-      <h3>{t("references")}</h3>
-      <ul>
-        {result.sources.map(({ url, title }) => (
-          <li key={url}>
-            <a className="text-link" href={url} target="_blank" rel="noreferrer">
-              <bdi>{title}</bdi> <Icon name="open_in_new" />
-            </a>
-          </li>
-        ))}
-      </ul>
-      <p className="small muted">
-        {t("reviewedAt")}{" "}
-        <time dateTime={result.reviewedAt}>
-          {new Date(result.reviewedAt).toLocaleString(document.documentElement.lang || undefined)}
-        </time>
-      </p>
-    </section>
-  );
+  const ar = language === "ar";
+  const science = result.scientificReport ?? [];
+  const sources = new Map<string, {title:string; url:string; topics:Set<string>}>();
+  function include({title,url}:{title:string;url:string}, topic?:string) {
+    const key = JSON.stringify([title,url]);
+    const record = sources.get(key) ?? {title,url,topics:new Set<string>()};
+    if (topic) record.topics.add(topic);
+    sources.set(key,record);
+  }
+  result.sources.forEach(s => include(s));
+  science.forEach(f => f.sources.forEach(s => include(s, scientificLabels[f.topic][language])));
+  result.wasteAssessment?.sources.forEach(s => include(s,t("chemicalWasteAssessment")));
+  const warnings = [...new Set([...result.hazards,...result.incompatibilities])];
+  const limits = [...new Set(result.limitations)];
+  const groups = [
+    [ar?"التحليل العلمي":"Scientific analysis","science",science.filter(f=>!["safety","exposure","fire","environment","stoichiometry","concentrations","uncertainty","missing"].includes(f.topic))],
+    [ar?"الحسابات العلمية":"Scientific calculations","assignment",science.filter(f=>["stoichiometry","concentrations"].includes(f.topic))],
+  ] as const;
+  const findings = (items: typeof science) => items.map(({topic,en,ar:arabic,sources:refs},i) =>
+    <Fold key={topic+i} title={scientificLabels[topic][language]}>
+      <p className="preserve-lines" dir={ar?"rtl":"ltr"}>{ar?arabic:en}</p>
+      {refs.map(({url,title},j)=><p key={j}><a className="text-link" target="_blank" rel="noreferrer" href={url}>{title}</a></p>)}
+    </Fold>);
+  return <section className="approved-result panel">
+    <div><span className="assessment-badge">{t("expertResult")}</span> <small className="muted">{t("reviewedAt")} {new Date(result.reviewedAt).toLocaleDateString(language)}</small></div>
+    <h2>{t(resultLabel[result.classification])}</h2>
+    <Notice kind="warning">{t("approval")}
+      {result.wasteAssessment && <p>{result.wasteAssessment.hazards[language]}</p>}
+      {warnings.map(item=><p key={item} dir="auto">{item}</p>)}
+      {science.filter(f=>["safety","exposure","fire","environment"].includes(f.topic)).map((f,i)=><p key={i} className="preserve-lines">{f[language]}</p>)}
+    </Notice>
+    <p dir="auto"><strong>{t("storage")} · </strong>{result.storage}</p>
+    <p className="small muted">{
+      (ar?"المراجع المعتمدة":"Reviewed references")+" · "+sources.size}</p>
+    {!admin && <Controls print />}
+    <Fold icon="assignment" title={t("documentedConditions")}><p dir="auto">{result.conditions}</p></Fold>
+    {groups.map(([title,icon,items])=>items.length>0 && <Fold key={icon} icon={icon} title={title} count={items.length}>{findings(items)}</Fold>)}
+    <Fold icon="verified_user" title={t("hazards")} count={warnings.length}>
+
+      <Fold title={t("storage")}><p dir="auto">{result.container}</p></Fold>
+      {result.incompatibilities.length>0 && <Fold title={t("incompatibilities")}>{result.incompatibilities.map(item=><p dir="auto" key={item}>{item}</p>)}</Fold>}
+    </Fold>
+    <Fold icon="search" title={t("references")} count={sources.size}>
+      {[...sources].sort((a,b)=>a[1].url.localeCompare(b[1].url)).map(([key,s])=>
+        <Fold key={key} title={s.title}>
+          <p>{[...s.topics].join(" · ")}</p>
+          <a className="text-link" href={s.url} target="_blank" rel="noreferrer"><bdi>{s.url}</bdi></a>
+        </Fold>)}
+    </Fold>
+    {result.wasteAssessment && <WasteAssessmentSection assessment={result.wasteAssessment} />}
+    <Fold icon="info" title={t("limitations")} count={limits.length}>
+      <ul>{limits.map(item=><li dir="auto" key={item}>{item}</li>)}</ul>
+      {findings(science.filter(f=>["uncertainty","missing"].includes(f.topic)))}
+    </Fold>
+  </section>;
 }

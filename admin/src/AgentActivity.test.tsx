@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { Assessment, Controls } from "../../src/components/Assessment";
+import { fireEvent, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { LanguageContext } from "../../src/text";
 import { AgentActivity } from "./AgentActivity";
@@ -18,7 +19,7 @@ const data = {
 function show(lang: "en" | "ar", response: Response) {
   vi.stubGlobal("fetch", vi.fn(async () => response));
   render(<LanguageContext.Provider value={lang}><QueryClientProvider client={new QueryClient()}>
-    <AgentActivity id="fixture" />
+    <Assessment><Controls /><AgentActivity id="fixture" /></Assessment>
   </QueryClientProvider></LanguageContext.Provider>);
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -37,7 +38,8 @@ it.each(["en", "ar"] as const)("shows recovery events and the selected provider 
 it.each(["en", "ar"] as const)("shows real plan history, cached citations and incomplete state in %s", async lang => {
   const ar = lang === "ar";
   show(lang, Response.json(data));
-  expect(screen.getByRole("status").textContent).toContain(ar ? "تحميل" : "Loading");
+  expect(screen.getByRole("status",{hidden:true}).textContent).toContain(ar ? "تحميل" : "Loading");
+  fireEvent.click(screen.getByText(ar?"توسيع الكل":"Expand all"));
   expect((await screen.findByRole("alert")).textContent).toContain(ar ? "غير مكتمل" : "Incomplete");
   expect(screen.getByText(ar ? "الخطة الأولية" : "Initial plan")).toBeTruthy();
   expect(screen.getByText(ar ? "الخطة الحالية" : "Current plan")).toBeTruthy();
@@ -50,6 +52,7 @@ it.each(["en", "ar"] as const)("shows real plan history, cached citations and in
 
 it("distinguishes unavailable activity from an empty run", async () => {
   show("en", new Response(null, { status: 503 }));
+  fireEvent.click(screen.getByText("Expand all"));
   expect((await screen.findByRole("alert")).textContent).toContain("unavailable");
   cleanup();
   show("en", Response.json({ ...data, receipts: [], events: [] }));

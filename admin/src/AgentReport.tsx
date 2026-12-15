@@ -1,3 +1,6 @@
+import { Fold } from "../../src/components/Assessment";
+import { useLanguage } from "../../src/text";
+import { findingContent } from "./scientificText";
 import { scientificReferences, type AdminRequestDetail, type Evidence, type GapCode } from "../../src/review";
 import { WasteAssessmentSection } from "../../src/components/WasteAssessmentSection";
 import CalculationReport from "./CalculationReport";
@@ -32,7 +35,7 @@ function EvidenceLink({ evidence }: { evidence: Evidence }) {
   </a>;
 }
 
-export function AgentReport({ request }: { request: AdminRequestDetail }) {
+export function AgentReport({ request, children }: { request: AdminRequestDetail; children: React.ReactNode }) {
   const t = useText();
   const { run, report, evidence } = request;
   const waste = report?.wasteAssessment && prepareWasteReview(request);
@@ -43,6 +46,15 @@ export function AgentReport({ request }: { request: AdminRequestDetail }) {
     if (source) wasteSources.set(source.url, { title: source.title, url: source.url });
   }
   const byId = new Map(evidence.map((item) => [item.id, item]));
+  const language = useLanguage();
+  const ar = language === "ar";
+  const safety = report?.scientificReport?.findings.filter(f => ["safety","fire","exposure","environment"].includes(f.topic)) ?? [];
+  const records = new Map<string, Evidence[]>();
+  for (const item of evidence) {
+    const key = JSON.stringify([item.source,item.solution,item.title,item.kind,item.url,item.excerpt,item.retrievedAt]);
+    records.set(key,[...(records.get(key) ?? []),item]);
+  }
+  const unique = [...records.values()].sort(([a],[b]) => (a.source+a.solution).localeCompare(b.source+b.solution));
   const sections = report?.assessment && [
     ["agentHazards", report.assessment.hazardEvidenceIds],
     ["agentPairConcerns", report.assessment.pairConcernEvidenceIds],
@@ -59,15 +71,18 @@ export function AgentReport({ request }: { request: AdminRequestDetail }) {
       {run?.status === "failed" && <Notice kind="warning">
         {t("agentFailed")} {run.failureCode && <bdi className="small mono">{run.failureCode}</bdi>}
       </Notice>}
-      {report && (
-        <>
-          <Notice kind="warning">{t("preliminaryCaution")}</Notice>
-          <ScientificAssessment request={request} />
-          {waste && <WasteAssessmentSection assessment={{ ...waste, sources: [...wasteSources.values()] }} />}
-          {report.calculation && <CalculationReport report={report.calculation} explanation={report.calculationExplanation} />}
-          <div className="admin-grid">
-            <section>
-              <h3>{t("catalogMatches")}</h3>
+      {report && <>
+        <Notice kind="warning">{t("preliminaryCaution")}
+          {safety.map(f => <p key={f.code}>{findingContent(f.code,request,language)[language]}</p>)}
+          {waste && <p>{waste.hazards[language]}</p>}
+          {report.autonomous?.limited && <p>{ar?"الأدلة غير كافية":"Insufficient evidence"}</p>}
+        </Notice>
+        <p className="assessment-badge">{t("evidenceGaps")} · {report.gaps.length} · {t("retrievedEvidence")} · {unique.length}</p>
+      </>}
+      {children}
+      {report && <>
+        <Fold icon="science" title={ar?"التحليل العلمي":"Scientific analysis"} count={report.scientificReport?.findings.length}>
+          <Fold title={t("catalogMatches")}>
               {report.identities.map((identity) => (
                 <div key={identity.solution}>
                   <p><strong>{t("solution")} {identity.solution}</strong> · {t(identityLabels[identity.state])}</p>
@@ -78,54 +93,64 @@ export function AgentReport({ request }: { request: AdminRequestDetail }) {
                   </ul>}
                 </div>
               ))}
-            </section>
-            {report.gaps.length > 0 && (
-              <section>
-                <h3>{t("evidenceGaps")}</h3>
-                <ul>
-                  {report.gaps.map(({ code, solution }) => (
-                    <li key={code + (solution ?? "")}>
-                      {solution ? `${t("solution")} ${solution} · ` : ""}{t(gapLabels[code])}
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
-            {sections && sections.map(([key, ids]) => (
-              <section key={key}>
-                <h3>{t(key)}</h3>
+          </Fold>
+          <ScientificAssessment request={request} />
+        </Fold>
+        <Fold icon="verified_user" title={ar?"المخاطر الكيميائية":"Chemical hazards"} count={unique.filter(([e])=>e.kind!=="identity").length}>
+          {(["A","B"] as const).map(side => {
+            const items = unique.filter(([e])=>e.solution===side && e.kind!=="identity");
+            return <Fold key={side} title={t("solution")+" "+side} count={items.length}>
+              {!items.length && <p>{t("noRetrievedEvidence")}</p>}
+              {items.map(([e])=><p key={e.id}><EvidenceLink evidence={e}/> · <bdi>{e.excerpt}</bdi></p>)}
+            </Fold>;
+          })}
+          {sections && sections.map(([key, ids]) => (
+              <Fold key={key} title={t(key)} count={ids.length}>
                 {ids.length ? <ul>{ids.map((id) => {
                   const item = byId.get(id);
                   return item && <li key={id}>{item.solution} · <EvidenceLink evidence={item} /></li>;
                 })}</ul> : <p>{t("noAgentFlags")}</p>}
-              </section>
+              </Fold>
             ))}
+          <Fold title={ar?"احتياطات السلامة":"Safety precautions"}>{t("preliminaryCaution")}</Fold>
+        </Fold>
+        {report.calculation && <CalculationReport report={report.calculation} explanation={report.calculationExplanation} />}
+        {waste && <WasteAssessmentSection assessment={{ ...waste, sources: [...wasteSources.values()] }} />}
+        <Fold icon="info" title={ar?"القيود العلمية وعدم اليقين":"Scientific limitations and uncertainty"} count={report.gaps.length}>
+          {report.gaps.length>0 && <Fold title={t("evidenceGaps")}>
+            <ul>{report.gaps.map(({code,solution})=><li key={code+(solution??"")}>{solution && t("solution")+" "+solution+" · "}{t(gapLabels[code])}</li>)}</ul>
+          </Fold>}
             {report.assessment && (
               <section>
-                <h3>{t("agentUncertainty")}</h3>
+
                 <ul>
                   {[...new Set(["substanceOnly", ...report.assessment.uncertainty] as const)]
                     .map((code) => <li key={code}>{t(code)}</li>)}
                 </ul>
               </section>
             )}
-          </div>
+        </Fold>
         </>
-      )}
-      <section>
-        <h3>{t("retrievedEvidence")}</h3>
+      }
+      <Fold icon="search" title={t("retrievedEvidence")} count={unique.length}>
         {evidence.length === 0 && <p className="muted">{t("noRetrievedEvidence")}</p>}
-        {evidence.map((item) => (
-          <article className="admin-evidence" key={item.id} id={"evidence-" + item.id}>
+        {unique.map(([item,...aliases]) => (
+          <Fold key={item.id} title={[item.source,item.solution, item.solution==="A"?request.input.a.name:request.input.b.name,item.title].join(" · ")}>
+          <article id={"evidence-" + item.id}>
+            {aliases.map(e=><span key={e.id} id={"evidence-"+e.id}/>)}
             <div className="small muted">{t("solution")} {item.solution} · <bdi>{item.source}</bdi></div>
             <EvidenceLink evidence={item} />
+            <p>{t(item.kind==="identity"?"catalogMatches":item.kind==="hazard"?"hazards":"incompatibilities")}</p>
+            {report?.scientificReport?.findings.filter(f=>[item,...aliases].some(e=>f.referenceIds.includes(e.id))).map(f=>
+              <p key={f.code}>{findingContent(f.code,request,language)[language]}</p>)}
+            {report?.assessment && <p className="small muted">{t("substanceOnly")}</p>}
             <p dir="auto">{item.excerpt}</p>
             <time className="small muted" dateTime={item.retrievedAt}>
               {new Date(item.retrievedAt).toLocaleString(document.documentElement.lang || undefined)}
             </time>
-          </article>
+          </article></Fold>
         ))}
-      </section>
+      </Fold>
     </section>
   );
 }

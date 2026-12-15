@@ -1,0 +1,32 @@
+.assessment-tools {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.assessment-fold.MuiAccordion-root {background:transparent;color:inherit;box-shadow:none;border:0;border-radius:0;border-block-start:1px solid color-mix(in srgb,currentColor 13%,transparent);min-width:0;overflow-wrap:anywhere}
+.assessment-fold:before {display:none}
+.assessment-fold .MuiAccordion-heading {margin:0;font:inherit}
+.assessment-fold .MuiAccordionSummary-root {padding-inline:6px;min-height:46px;text-align:start;border-radius:8px}
+.assessment-fold .MuiAccordionSummary-root:hover,.assessment-fold .MuiAccordionSummary-root.Mui-focusVisible {background:rgba(27,153,148,.1)}
+.assessment-fold .MuiAccordionSummary-content {margin:10px 0;align-items:center;gap:10px;font-size:1rem;font-weight:650;min-width:0}
+.assessment-fold .MuiAccordionSummary-content .material-symbols-rounded {color:var(--primary,currentColor);font-size:22px}
+.assessment-fold small,.assessment-badge {margin-inline-start:auto;background:rgba(27,153,148,.12);border-radius:16px;padding:3px 10px;font-size:.82rem;font-weight:600}
+.assessment-fold .MuiAccordionDetails-root {padding:4px 4px 14px;padding-inline-start:clamp(8px,2vw,26px)}
+.assessment-fold .assessment-fold .MuiAccordionSummary-content {font-size:.93rem}
+.assessment-fold .MuiAccordionSummary-expandIconWrapper {color:inherit;margin-inline-start:8px}
+.assessment-fold .MuiAccordionDetails-root p {margin-block:8px}
+@media print {
+ .assessment-tools {display:none}
+ .assessment-fold .MuiCollapse-root {height:auto!important;visibility:visible!important;overflow:visible!important;transition:none!important}
+ .assessment-fold .MuiCollapse-wrapper,.assessment-fold .MuiCollapse-wrapperInner {display:block!important}
+ .assessment-fold .MuiAccordionSummary-root {break-after:avoid}
+ .assessment-fold a[href^="http"]::after {content:" (" attr(href) ")"}
+}
+
+.approved-result > div:first-child {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.approved-result .assessment-badge {margin:0}
+
+.assessment-actions {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
+.assessment-actions .assessment-tools {margin-inline-start:auto}
+.assessment-fold small {white-space:nowrap}
+#review-decision {scroll-margin-top:90px}
+@media print {
+ .page:has(.approved-result) > .button-row, .page:has(.approved-result) > .text-link,
+ .page:has(.approved-result) button:not(.MuiAccordionSummary-root) {display:none}
+}

@@ -1,3 +1,4 @@
+import { Assessment } from "../components/Assessment";
 import Button from "@mui/material/Button";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -51,7 +52,7 @@ export default function Receipt() {
   }
 
   return (
-    <div className="page">
+    <Assessment key={id}><div className="page">
       <Link className="text-link" to="/requests">
         {t("back")} · {t("requests")}
       </Link>
@@ -152,6 +153,6 @@ export default function Receipt() {
         </div>
       )}
       {saved && !tracking.isError && tracking.data && <ReceiptImpact id={tracking.data.id} approved={tracking.data.status==="Approved"}/>}
-    </div>
+    </div></Assessment>
   );
 }

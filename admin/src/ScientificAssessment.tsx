@@ -1,3 +1,4 @@
+import { Fold } from "../../src/components/Assessment";
 import { scientificReferences, type AdminRequestDetail } from "../../src/review";
 import { scientificLabels } from "../../src/scientificLabels";
 import type { ScientificFinding, ScientificTopic } from "../../src/scientificReport";
@@ -19,8 +20,7 @@ export function ScientificAssessment({ request }: { request: AdminRequestDetail 
   return <section>
     <h3>{t(report.origin === "gemini" ? "geminiScientificReport" : "evidenceScientificReport")}</h3>
     {[...grouped].map(([topic, findings]) => (
-      <section key={topic} className="admin-evidence">
-        <h4>{scientificLabels[topic][language]}</h4>
+      <Fold key={topic} title={scientificLabels[topic][language]} count={findings.length}>
         {findings.map(({ code, basis, referenceIds }) => {
           const content = findingContent(code, request, language);
           return <div key={code}>
@@ -32,13 +32,23 @@ export function ScientificAssessment({ request }: { request: AdminRequestDetail 
               return source && <li key={id}>
                 {source.solution && <><bdi>{source.solution}</bdi>{" · "}</>}
                 {source.solution
-                  ? <a className="text-link" href={"#evidence-" + id}><bdi>{source.title}</bdi></a>
+                  ? <a className="text-link" href={"#evidence-" + id} onClick={event => {
+                    const target = document.getElementById("evidence-" + id);
+                    if (!target) return;
+                    event.preventDefault();
+                    for (let parent = target.parentElement; parent; parent = parent.parentElement) {
+                      if (parent.classList.contains("assessment-fold")) {
+                        parent.querySelector<HTMLElement>(':scope > .MuiAccordion-heading > [aria-expanded="false"]')?.click();
+                      }
+                    }
+                    setTimeout(() => target.closest("article")?.scrollIntoView({block:"center"}), 200);
+                  }}><bdi>{source.title}</bdi></a>
                   : <a className="text-link" href={source.url} target="_blank" rel="noreferrer"><bdi>{source.title}</bdi></a>}
               </li>;
             })}</ul>}
           </div>;
         })}
-      </section>
+      </Fold>
     ))}
   </section>;
 }

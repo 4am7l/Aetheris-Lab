@@ -375,7 +375,9 @@ describe("receipt tracking", () => {
     expect(await screen.findByText("0.75 L")).toBeTruthy();
     expect(screen.getByText(result.conditions)).toBeTruthy();
     expect(screen.getByText(result.scientificReport[0].en)).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Method reference" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Method reference" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Expand all" }));
+    expect(await screen.findByRole("link", { name: "Method reference" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: en.chemicalWasteAssessment })).toBeTruthy();
     expect(screen.getByRole("heading", { name: en.wasteSegregation })).toBeTruthy();
     expect(screen.getByRole("heading", { name: en.wasteHazardCharacteristics })).toBeTruthy();

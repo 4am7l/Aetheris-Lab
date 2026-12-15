@@ -1,3 +1,4 @@
+import { Fold, Assessment, Controls } from "../../src/components/Assessment";
 import { AgentActivity } from "./AgentActivity";
 import Button from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
@@ -136,12 +137,12 @@ const solutionFields = [
   "state", "temperature", "quantity", "quantityUnit", "notes",
 ] as const;
 
-function SubmittedSolution({ side, data }: { side: "A" | "B"; data: Solution }) {
+function SubmittedSolution({ data }: { data: Solution }) {
   const t = useText();
   const language = useLanguage();
   return (
     <section>
-      <h3>{t("solution")} {side}</h3>
+
       <dl className="admin-fields">
         {solutionFields.map((field) => (
           <div key={field}>
@@ -210,7 +211,7 @@ function RequestReview({ id, csrfToken }: { id: string; csrfToken: string }) {
         <Notice>{t(mutation.variables.action === "retry" ? "agentRetryQueued" : "adminSaved")}</Notice>
       </div>}
       {request && (
-        <div className="admin-review-cards">
+        <Assessment><div className="admin-review-cards">
           <div className="admin-request-controls">
             {archived && <p>{t("archivedRequest")}</p>}
             <RequestManagement ids={[id]} archived={archived} csrfToken={csrfToken}
@@ -222,16 +223,21 @@ function RequestReview({ id, csrfToken }: { id: string; csrfToken: string }) {
           <div className="panel request-metadata">
             <div><span>{t("requestId")}</span><strong className="mono"><bdi>{id}</bdi></strong></div>
             <div><span>{t("created")}</span><strong><DateLabel value={request.createdAt} /></strong></div>
-            <div><span>{t("status")}</span><strong>{t(statusLabel[request.status])}</strong></div>
+            <div><span>{t("status")}</span><strong className="assessment-badge">{t(statusLabel[request.status])}</strong></div>
           </div>
-          <section className="panel admin-section">
-            <h2>{t("submittedDetails")}</h2>
-            <div className="admin-grid">
-              <SubmittedSolution side="A" data={request.input.a} />
-              <SubmittedSolution side="B" data={request.input.b} />
+          {request.approvedResult && <ApprovedResultPanel admin result={request.approvedResult} />}
+          <AgentReport request={request}>
+            <div className="assessment-actions">
+              {!archived && request.status==="Pending Review" && request.run &&
+                <a className="text-link" href="#review-decision">{t("reviewDecision")} ↓</a>}
+              <Controls />
             </div>
-            <section>
-              <h3>{t("conditions")}</h3>
+            <Fold title={t("submittedDetails")} icon="assignment" count="A · B">
+              {(["A","B"] as const).map(side => {
+                const data = side === "A" ? request.input.a : request.input.b;
+                return <Fold key={side} title={t("solution")+" "+side+" · "+data.name}><SubmittedSolution data={data} /></Fold>;
+              })}
+              <Fold title={t("conditions")}>
               <p dir="auto">{request.input.conditions || "—"}</p>
               {request.input.calculation && <p>
                 {t(request.input.calculation.kind === "aqueous-dilution" ? "dilutionOptIn" : "saltOptIn")}
@@ -240,9 +246,8 @@ function RequestReview({ id, csrfToken }: { id: string; csrfToken: string }) {
                   ? <bdi dir="ltr">{request.input.calculation.finalVolume.value} {request.input.calculation.finalVolume.unit}</bdi>
                   : t("unknown")}
               </p>}
-            </section>
-            <section>
-              <h3>{t("privatePhotos")}</h3>
+            </Fold>
+              <Fold title={t("privatePhotos")} count={request.images.length}>
               {!request.images.length && <p className="muted">{t("adminPhotoMissing")}</p>}
               <div className="admin-grid">
                 {request.images.map((image) => (
@@ -252,10 +257,11 @@ function RequestReview({ id, csrfToken }: { id: string; csrfToken: string }) {
                   </figure>
                 ))}
               </div>
-            </section>
-          </section>
+            </Fold>
+            </Fold>
+          </AgentReport>
           {request.run?.provider === "autonomous-gemini" && <AgentActivity key={request.status} id={id} />}
-          <AgentReport request={request} />
+
           {request.canRetry && request.run && <div>
             <Button variant="outlined" disabled={mutation.isPending}
               onClick={() => mutation.mutate({ action: "retry", body: { runId: request.run?.id } })}>
@@ -276,13 +282,13 @@ function RequestReview({ id, csrfToken }: { id: string; csrfToken: string }) {
             </section>
           )}
           <>
-            {request.approvedResult&&<ApprovedResultPanel result={request.approvedResult} />}
+
             <Suspense fallback={<p role="status">{t("loading")}</p>}>
               <ReviewImpact approved={!!request.approvedResult} id={id} api={labApi("/api/admin/impact", { csrf: csrfToken })} />
             </Suspense>
           </>
           <section className="panel admin-section">
-            <h2>{t("history")}</h2>
+            <Fold icon="assignment" title={t("history")} count={request.history.length}>
             {!request.history.length && <p>{t("noHistory")}</p>}
             <ol className="admin-history">
               {request.history.map((item) => (
@@ -291,9 +297,9 @@ function RequestReview({ id, csrfToken }: { id: string; csrfToken: string }) {
                   <bdi>{item.actor === "requester" ? t("requesterActor") : item.actor === "agent" ? t("agentActor") : item.actor}</bdi>
                 </li>
               ))}
-            </ol>
+            </ol></Fold>
           </section>
-        </div>
+        </div></Assessment>
       )}
     </div>
   );

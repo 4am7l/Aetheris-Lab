@@ -176,8 +176,9 @@ it("reviews independent declarations and submits corrected bilingual scientific 
     return fallback(path, options);
   });
   mount("/requests/first");
+  fireEvent.click(await screen.findByRole("button", { name: "Expand all" }));
   expect(await screen.findByRole("heading", { name: adminText("geminiScientificReport") })).toBeTruthy();
-  expect(screen.getByRole("img", { name: /solution A/i }).getAttribute("src")).toBe("/api/admin/requests/first/images/photo");
+  expect((await screen.findByRole("img", { name: /solution A/i })).getAttribute("src")).toBe("/api/admin/requests/first/images/photo");
   expect(screen.getByText("98.5%")).toBeTruthy();
   expect(screen.getByText("Not Applicable")).toBeTruthy();
   expect(screen.getByText("-0.4")).toBeTruthy();

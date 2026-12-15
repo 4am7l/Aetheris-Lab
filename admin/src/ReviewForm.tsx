@@ -3,7 +3,7 @@ import Checkbox from "@mui/material/Checkbox";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { finalResultSchema, type PublicResult } from "../../src/domain";
 import { needsWasteReview, reviewInputSchema, type AdminRequestDetail, type ReviewDecision } from "../../src/review";
 import { resultLabel } from "../../src/reviewText";
@@ -89,22 +89,29 @@ export function ReviewForm({ request, busy, onSubmit, failure }: {
     if (!parsed.success && !errors.size) errors.add("reviewRejected");
     return { parsed, errors: [...errors] };
   }
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (failure) form.current?.querySelectorAll("details").forEach(panel => { panel.open = true; });
+  }, [failure]);
   const issues = attempted ? validate().errors : [];
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || !request.run) return;
     const { parsed, errors } = validate();
     setAttempted(true);
+    if (errors.length) event.currentTarget.querySelectorAll("details").forEach(panel => { panel.open = true; });
     if (parsed.success && !errors.length) onSubmit(parsed.data);
   }
 
   return (
     <section className="panel admin-section">
-      <h2>{t("reviewDecision")}</h2>
+      <h2 id="review-decision">{t("reviewDecision")}</h2>
       {request.report?.autonomous?.limited && <Notice kind="warning">{lang === "ar"
         ? "توجد ثغرات في الأدلة. يقتصر النشر على نتيجة «معلومات غير كافية»."
         : "Evidence gaps limit publication to an Insufficient information result."}</Notice>}
-      <form onSubmit={submit} className="admin-form">
+      <form ref={form} onInvalidCapture={event => {
+        for (const panel of event.currentTarget.querySelectorAll("details")) panel.open = true;
+      }} onSubmit={submit} className="admin-form">
         <fieldset className="request-fields admin-form" disabled={busy}>
           <TextField select fullWidth label={t("reviewDecision")} value={decision}
             onChange={(event) => { setDecision(event.target.value as ReviewDecision); setAttempted(false); }}>
@@ -158,7 +165,7 @@ export function ReviewForm({ request, busy, onSubmit, failure }: {
           )}
           {issues.length > 0 ? <Notice kind="error"><ul>{issues.map(key =>
             <li key={key}>{t(key)}</li>)}</ul></Notice> : failure ? <Notice kind="error">{t(reviewFailure(failure))}</Notice> : null}
-          <div>
+          <div className="review-submit">
             <Button type="submit" variant="contained" disabled={busy}>
               {busy ? t("loading") : t(approval ? "publishConfirm" : "saveDecision")}
             </Button>

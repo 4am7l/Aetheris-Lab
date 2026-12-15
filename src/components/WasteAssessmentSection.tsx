@@ -1,3 +1,4 @@
+import { Fold } from "./Assessment";
 import { wasteClassificationLabels, wasteNarrativeLabels } from "../chemistryLabels";
 import { useLanguage, useText } from "../text";
 import { Notice } from "../ui";
@@ -10,8 +11,9 @@ export function WasteAssessmentSection({ assessment }: { assessment: ReviewedWas
   const t = useText();
   const { classifications, sources } = assessment;
   return <section className="waste-assessment">
-    <h3>{t("chemicalWasteAssessment")}</h3>
-    <h4>{t("proposedWasteClassifications")}</h4>
+    <Notice kind="warning">{t("wasteScope")}</Notice>
+    <Fold icon="verified_user" title={t("chemicalWasteAssessment")} count={classifications.length}>
+    <Fold title={t("proposedWasteClassifications")}>
     {classifications.includes(undeterminedWaste) && <p>{wasteClassificationLabels[undeterminedWaste][language]}</p>}
     {([["wasteSegregation", wasteSegregationCategories], ["wasteHazardCharacteristics", wasteHazardCharacteristics]] as const)
       .map(([label, values]) => {
@@ -21,18 +23,18 @@ export function WasteAssessmentSection({ assessment }: { assessment: ReviewedWas
           <ul>{included.map((value) => <li key={value}>{wasteClassificationLabels[value][language]}</li>)}</ul>
         </section>;
       })}
-    {wasteNarrativeFields.map((field) => <section key={field}>
-      <h4>{t(wasteNarrativeLabels[field])}</h4>
+    </Fold>
+    {wasteNarrativeFields.map((field) => <Fold key={field} title={t(wasteNarrativeLabels[field])}>
       <p className="preserve-lines" dir={language === "ar" ? "rtl" : "ltr"}>
         {assessment[field][language]}
       </p>
-    </section>)}
+    </Fold>)}
     {sources.length > 0 && <section>
       <h4>{t("references")}</h4>
       <ul>{sources.map(({ title, url }) => <li key={url}>
         <a className="text-link" href={url} target="_blank" rel="noreferrer"><bdi>{title}</bdi></a>
       </li>)}</ul>
     </section>}
-    <Notice kind="warning">{t("wasteScope")}</Notice>
+    </Fold>
   </section>;
 }

@@ -1,3 +1,4 @@
+import { Fold } from "../components/Assessment";
 import { GreenSummary } from "./GreenSummary";
 import { useState } from "react";
 import { Button } from "@mui/material";
@@ -23,7 +24,7 @@ function AssessmentImpactSection({ id, api, scope }: { id: string; api: LabApi; 
   });
   const data = query.isError ? undefined : query.data;
   return <section className="panel impact-panel">
-    <details><summary>{t("Reviewed statistics and impact PDF","الإحصاءات المراجعة وتقرير الأثر PDF")}</summary>
+    <Fold icon="assignment" title={t("Reviewed statistics and impact PDF","الإحصاءات المراجعة وتقرير الأثر PDF")}>
     <FormError error={query.error || exportError} />
     {query.isPending && <p role="status">{t("Loading statistics…", "جارٍ تحميل الإحصاءات…")}</p>}
     {data && <>
@@ -41,7 +42,7 @@ function AssessmentImpactSection({ id, api, scope }: { id: string; api: LabApi; 
         }}>{t("Download impact PDF", "تنزيل تقرير الأثر PDF")}</Button>
       </div>
     </>}
-  </details></section>;
+  </Fold></section>;
 }
 
 export function ReceiptImpact({ id, approved }: { id: string; approved:boolean }) {

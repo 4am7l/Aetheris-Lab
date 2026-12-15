@@ -226,3 +226,8 @@
 .agent-activity ol { max-height: 20rem; overflow: auto; padding-inline-start: 2rem; }
 .agent-activity li, .activity-entry { padding-block: .55rem; border-block-start: 1px solid color-mix(in srgb, currentColor 14%, transparent); }
 .agent-activity time { font-variant-numeric: tabular-nums; }
+
+@media (min-width: 900px) {
+  .review-submit {position:sticky;bottom:0;background:var(--surface);padding-block:10px;z-index:2}
+}
+.admin-section:has(> .assessment-fold) {gap:6px}
