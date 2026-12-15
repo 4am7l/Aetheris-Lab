@@ -90,7 +90,12 @@ beforeEach(() => {
   vi.stubGlobal("localStorage", jsdom.window.localStorage);
   localStorage.clear();
   fetchMock.mockReset();
-  vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("fetch", (...args: Parameters<typeof fetch>) => {
+    if (String(args[0]).startsWith("/api/impact/green/")) {
+      return Promise.resolve(Response.json({lines:[],liters:0.75,cost:null,material:null,carbon:null,approved:false}));
+    }
+    return fetchMock(...args);
+  });
 });
 
 afterEach(() => {
@@ -367,6 +372,7 @@ describe("receipt tracking", () => {
 
     fireEvent.click(screen.getByRole("button", { name: en.refreshReceipt }));
     expect(await screen.findByRole("heading", { name: en.insufficientResult })).toBeTruthy();
+    expect(await screen.findByText("0.75 L")).toBeTruthy();
     expect(screen.getByText(result.conditions)).toBeTruthy();
     expect(screen.getByText(result.scientificReport[0].en)).toBeTruthy();
     expect(screen.getByRole("link", { name: "Method reference" })).toBeTruthy();

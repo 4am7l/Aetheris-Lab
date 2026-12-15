@@ -55,7 +55,7 @@ export function GreenSummary({id,api,owner=false}:{id:string;api:LabApi;owner?:b
   const path="/green/"+id;
   const query=useQuery({queryKey:key,queryFn:({signal})=>api<GreenDetail>(path,undefined,signal),gcTime:0,retry:false,refetchInterval:30000});
   const save=useMutation({mutationFn:()=>api<GreenDetail>(path,{action:choice,confirmed:true}),
-    onSuccess:data=>{client.setQueryData(key,data);void client.invalidateQueries();}});
+    onSuccess:data=>{client.setQueryData(key,data);void client.invalidateQueries({queryKey:["personal-impact"]});}});
   const d=Array.isArray(query.data?.lines)?query.data:undefined;
   return <section className="panel impact-panel">
     <h2>{t("Sustainability · hypothetical prevention","الاستدامة · تقدير افتراضي لمنع الهدر")}</h2>

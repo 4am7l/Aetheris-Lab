@@ -23,7 +23,7 @@ function AssessmentImpactSection({ id, api, scope }: { id: string; api: LabApi; 
   });
   const data = query.isError ? undefined : query.data;
   return <section className="panel impact-panel">
-    <details open={scope==="platform"}><summary>{t("Reviewed statistics and impact PDF","الإحصاءات المراجعة وتقرير الأثر PDF")}</summary>
+    <details><summary>{t("Reviewed statistics and impact PDF","الإحصاءات المراجعة وتقرير الأثر PDF")}</summary>
     <FormError error={query.error || exportError} />
     {query.isPending && <p role="status">{t("Loading statistics…", "جارٍ تحميل الإحصاءات…")}</p>}
     {data && <>
@@ -48,7 +48,7 @@ export function ReceiptImpact({ id, approved }: { id: string; approved:boolean }
   const token = getTrackingToken(id);
   if(!token) return null;
   const api=labApi("/api/impact",{token});
-  return <><GreenSummary key={id} id={id} api={api} owner/>{approved&&<AssessmentImpactSection id={id} api={api} scope="receipt" />}</>;
+  return <><GreenSummary key={id+String(approved)} id={id} api={api} owner/>{approved&&<AssessmentImpactSection id={id} api={api} scope="receipt" />}</>;
 }
 
 export function ReviewImpact({ id, api, approved }: { id: string; api: LabApi; approved:boolean }) {

@@ -99,6 +99,7 @@ it("opens a read-only assessment breakdown from the authenticated sustainability
   expect(await screen.findByRole("heading", { name: "Cumulative totals" })).toBeTruthy();
   const link = screen.getByRole("link", { name: /Sample · Water/ });
   fireEvent.click(link);
+  fireEvent.click(await screen.findByText("Reviewed statistics and impact PDF"));
   expect(await screen.findByRole("heading", { name: "Verified real-world outcomes" })).toBeTruthy();
   expect(await screen.findByText("1.25 JOD")).toBeTruthy();
   expect(screen.getByText("4.000 JOD")).toBeTruthy();
