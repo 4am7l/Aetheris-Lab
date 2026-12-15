@@ -501,3 +501,59 @@ it("respects a qualified primary and preserves the request when its context is r
   expect(mock.mock.calls[1][0]).toContain("gemini-4-hydrogen");
   expect(execution().status).toBe("awaiting_human_review");
 });
+
+it("retains a validated plan after three planning and two post-inspection outages", async () => {
+  env.AUTO_RECOVERY = "true";
+  env.PRIMARY_MODEL = env.QUALIFIED_MODELS = "gemini-3.5-flash-lite";
+  const mock = mockScience();
+  const original = mock.getMockImplementation()!;
+  let n = 0;
+  mock.mockImplementation(async (url, init) => {
+    if (!url.includes("googleapis.com")) return original(url, init);
+    n++;
+    if (n === 1) return new Response("private body", { status: 429 });
+    if (n === 2) throw new TypeError("private network error");
+    if (n === 3) throw new DOMException("timeout", "TimeoutError");
+    if (n === 6 || n === 7) return new Response("private body", { status: 503 });
+    if (n === 9) return Response.json({ candidates: [{ finishReason: "STOP",
+      content: { role: "model", parts: [{functionCall:{name:"finish",args:{input:"request"}}}] } }],
+      usageMetadata: { totalTokenCount: 100 } });
+    return original(url, init);
+  });
+  const { track } = await submit();
+  for (let i = 0; i < 9; i++) {
+    // Advance the mock scheduler past the relevant cooldowns.
+    sql.exec("UPDATE agent_execution SET retry_at=1 WHERE status='running'; DELETE FROM model_cooldown");
+    await schedule();
+  }
+  expect(execution().status).toBe("awaiting_human_review");
+  expect(progress().state.calls).toBe(9);
+  expect(progress().state.resume.attempts).toBe(5);
+  expect(progress().state.receipts.map((r:{name:string}) => r.name)).toEqual(["inspect","inspect","pubchemIdentity","finish"]);
+  expect(progress().state.evidence.length).toBeGreaterThan(0);
+  const logs = sql.prepare("SELECT detail FROM agent_activity WHERE kind='temporary_ai_interruption' ORDER BY sequence")
+    .all().map(row => JSON.parse(String(row.detail)));
+  expect(logs.map(e => e.outcome)).toEqual(["http_429","network","timeout","http_503","http_503"]);
+  expect(logs.map(e => e.attempt)).toEqual([1,2,3,6,7]);
+  expect(logs.map(e => e.model)).toEqual(["gemini-3.5-flash-lite", models.gemini,
+    "gemini-3.5-flash-lite", models.gemini, "gemini-3.5-flash-lite"]);
+  expect(JSON.stringify(logs)).not.toContain("private");
+  expect(await (await track()).json()).toMatchObject({status:"Pending Review",progress:"reviewReady"});
+});
+
+it("persists increasing cooldowns and never serves a failed run as an approved report", async () => {
+  env.AUTO_RECOVERY = "true";
+  mockScience().mockImplementation(async () => new Response(null,{status:503}));
+  const { track } = await submit();
+  for (const seconds of [60,120,240,240,240]) {
+    sql.exec("UPDATE agent_execution SET retry_at=1 WHERE status='running'; DELETE FROM model_cooldown");
+    const start = Date.now();
+    await schedule();
+    expect(Number(sql.prepare("SELECT until_ms FROM model_cooldown").get()?.until_ms)).toBeGreaterThanOrEqual(start + seconds * 1000);
+  }
+  expect(execution().status).toBe("interrupted");
+  const receipt = await (await track()).json();
+  expect(receipt.progress).toBe("recoveryEnded");
+  expect(receipt).not.toHaveProperty("result");
+  expect(sql.prepare("SELECT * FROM public_assessment_drafts").get()).toBeUndefined();
+});

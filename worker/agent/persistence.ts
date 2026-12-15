@@ -2,7 +2,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { z } from "zod";
 import { publicInputSchema } from "../../src/domain";
 import type { AIConfig } from "../ai";
-import { runAgent, type AgentExecutionState, type Checkpoint } from "./controller";
+import { recoveryExhausted, runAgent, type AgentExecutionState, type Checkpoint } from "./controller";
 import { models, routes, vendor } from "./transport";
 import { goalFor, limits, validatePlan, type AgentGoal } from "./plan";
 import { researchSchema } from "./planner";
@@ -159,7 +159,11 @@ export async function runPersistentAgent(db: D1Database, request: string, config
     .bind(Date.now()).all<{model:string; until_ms:number}>()).results : [];
   const readyAt = (model: string) => blocked.find(b => b.model === model)?.until_ms ?? 0;
   const previous = data.state?.resume?.model;
-  const selected = available.find(m => m === previous && !readyAt(m)) ?? available.find(m => !readyAt(m));
+  // A minute cron can wake just after a 60-second cooldown expires.
+  // Prefer a different ready model after failure, and stay on a working one.
+  const interrupted = data.state?.resume?.cooldown || prior?.data.boundary === "model_reserved";
+  const ready = available.filter(m => !readyAt(m));
+  const selected = ready.find(m => interrupted ? m !== previous : m === previous) ?? ready[0];
   const restored: AgentExecutionState | undefined = durable ? {
     phase: "received", calls: 0, tokens: 0, functionCalls: 0, failures: 0, replanCalls: 0, results: [],
     evidence: [], receipts: [], revisions: [], limitations: [], ...data.state, events: [],
@@ -170,8 +174,9 @@ export async function runPersistentAgent(db: D1Database, request: string, config
     if (prior?.data.boundary === "model_reserved") {
       // This model has no remote tools. A lost reply consumes its slot, never a scientific dispatch.
       route.unknownUsage = (route.unknownUsage ?? 0) + 1;
+      route.consecutive = (route.consecutive ?? route.attempts) + 1;
       route.attempts++;
-      restored.events.push({ type: "temporary_ai_interruption" });
+      restored.events.push({ type: "temporary_ai_interruption", outcome: "lost_model_reply", model: route.model, provider: vendor(route.model), attempt: restored.calls });
     }
     if (prior) restored.events.push({ type: "continuing_assessment" });
     if (selected && selected !== route.model) {
@@ -204,6 +209,10 @@ export async function runPersistentAgent(db: D1Database, request: string, config
     } else if (state.tokens > priorTokens) data.usageUncertain = false;
     if (boundary === "waiting" && state.resume) {
       const r = state.resume;
+      if (r.reason === "slice") {
+        r.consecutive = 0;
+        if (r.modelFailures) delete r.modelFailures[r.model];
+      }
       const earliest = Math.min(...available.map(m => m === r.model && r.cooldown ? r.cooldown : readyAt(m)));
       r.next = Math.max(earliest, Date.now());
       if (r.next >= lease - 15000) {
@@ -231,7 +240,12 @@ export async function runPersistentAgent(db: D1Database, request: string, config
       data.failedQueries = await Promise.all([...(session.failedQueries ?? [])].map(hash));
       data.callIds = await Promise.all([...(session.seenCalls ?? [])].map(hash));
     }
-    const delta: object[] = events.slice(cursor);
+    // Never persist upstream bodies, request headers, prompts or raw exception messages.
+    const delta: object[] = events.slice(cursor).map(event =>
+      event.type === "temporary_ai_interruption" && !event.outcome && state.resume
+        ? { ...event, attempt: state.calls, provider: state.provider, model: state.resume.model,
+          outcome: state.resume.reason, cooldownUntil: state.resume.cooldown }
+        : event);
     const termination = terminal ? delta.pop() : undefined;
     if (data.pending) delta.push({ type: boundary, ...data.pending });
     if (boundary === "model_reserved") {
@@ -263,8 +277,15 @@ export async function runPersistentAgent(db: D1Database, request: string, config
     cursor = events.length;
     receipts = state.receipts.length;
     poisoned = false;
+    // The existing cooldown trigger runs only for waiting rows. Retain the
+    // last provider failure for other assessments even when this one stops.
+    if (terminal && state.resume?.cooldown) {
+      await db.prepare(`INSERT INTO model_cooldown(model,until_ms) VALUES(?,?)
+        ON CONFLICT(model) DO UPDATE SET until_ms=max(until_ms,excluded.until_ms)`)
+        .bind(state.resume.model, state.resume.cooldown).run();
+    }
   };
-  if (restored && route && route.attempts > 4) {
+  if (restored && route && recoveryExhausted(restored)) {
     restored.intervention = true;
     restored.phase = "failed";
     restored.failure = "BUDGET";

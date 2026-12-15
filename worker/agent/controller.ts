@@ -15,7 +15,8 @@ type Failure = AgentError["code"] | GeminiFailureCode;
 type Phase = "received" | "planning" | "plan_validated" | "executing" | "evaluating" | "replanning" | "validating"
   | "awaiting_human_review" | "failed" | "completed";
 export type AgentEvent =
-  | { type: "switching_model" | "progress_saved" | "waiting_for_provider" | "temporary_ai_interruption" | "retrying_ai_request" | "switching_to_backup_provider" |
+  | { type: "temporary_ai_interruption"; outcome?: "lost_model_reply"; model?: string; provider?: string; attempt?: number }
+  | { type: "switching_model" | "progress_saved" | "waiting_for_provider" | "retrying_ai_request" | "switching_to_backup_provider" |
     "continuing_assessment" | "all_providers_temporarily_unavailable" | "recovery_budget_exhausted" }
   | { type: "evaluation_started" | "replanning_started" | "revision_generated" | "revision_validated"
       | "revision_rejected" | "plan_revised" | "execution_resumed" | "replanning_budget_exhausted" }
@@ -25,9 +26,18 @@ export type AgentEvent =
       | "budget_exhausted" | "scientific_validation_required" | "human_review_required" | "execution_terminated" }
   | { type: "step_started" | "step_completed" | "step_failed"; id: AgentStep["id"] };
 
+// An entirely unavailable route still gets only four retries. A validated plan
+// unlocks two additional recoveries within the original call and time limits.
+export function recoveryExhausted(state: AgentExecutionState) {
+  const r = state.resume;
+  return !!r && (r.attempts > (state.plan ? 6 : 4) || (r.consecutive ?? r.attempts) > 4);
+}
+
 export interface AgentExecutionState {
   resume?: {
     model: string; end: number; attempts: number; next?: number; reason?: string; cooldown?: number;
+    consecutive?: number;
+    modelFailures?: Record<string, number>;
     gap?: import("./replanner").Gap; required?: Revision["change"]; repeats?: number;
     cache?: [string, { receipt: Receipt; output: unknown }][];
     seen?: string[]; failed?: string[]; unknownUsage?: number;
@@ -186,9 +196,13 @@ export async function runAgent(raw: unknown, config: AIConfig, options: Options 
         (error.code === "AI_RATE_LIMITED" || error.code === "AI_UNAVAILABLE")))) {
       emit({ type: "temporary_ai_interruption" });
       if (timeout) r.unknownUsage = (r.unknownUsage ?? 0) + 1;
-      r.cooldown ??= Date.now() + 60000;
-      r.reason ??= timeout ? "timeout" : "network";
-      if (++r.attempts <= 4 && state.calls < budget.calls && Date.now() + 60000 < r.end &&
+      r.reason ??= timeout ? "timeout" : "unavailable";
+      const failures = r.modelFailures ??= {};
+      const count = failures[r.model] = (failures[r.model] ?? 0) + 1;
+      r.cooldown = Math.max(r.cooldown ?? 0, Date.now() + 60_000 * 2 ** Math.min(count - 1, 2));
+      r.consecutive = (r.consecutive ?? r.attempts) + 1;
+      r.attempts++;
+      if (!recoveryExhausted(state) && state.calls < budget.calls && Date.now() + 60000 < r.end &&
           (!r.gap || state.replanCalls < (budget as NativeBudget).replanCalls)) {
         r.next = Date.now();
         await options.checkpoint?.(state, "waiting");

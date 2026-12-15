@@ -126,6 +126,8 @@ export async function sendModel(config: AIConfig, original: string, signal: Abor
     } catch (error) {
       if (state?.resume && (signal.aborted || error instanceof TypeError ||
           (error instanceof Error && error.name === "TimeoutError"))) {
+        state.resume.reason = signal.aborted || (error instanceof Error && error.name === "TimeoutError")
+          ? "timeout" : "network";
         throw new GeminiFailure("AI_TIMEOUT");
       }
       // Only known pre-connection failures are safe. A lost response may already have consumed tokens.
@@ -161,6 +163,7 @@ export async function sendModel(config: AIConfig, original: string, signal: Abor
         throw new GeminiFailure(response.status === 429 ? "AI_RATE_LIMITED" : "AI_UNAVAILABLE");
       }
     }
+    if (state?.resume && response && response.status >= 500) state.resume.reason = "http_" + response.status;
     void response?.body?.cancel().catch(() => {});
     const status = response?.status;
     if (status !== undefined && ![429, 502, 503, 504].includes(status)) {
