@@ -25,7 +25,7 @@ beforeEach(() => {
   for (const file of files.slice(0, 12)) sql.exec(file);
   sql.prepare(insert).run(JSON.stringify(sample));
   sql.exec("INSERT INTO public_request_tokens VALUES ('req',lower(hex(randomblob(32))))");
-  sql.exec(files[12]);
+  for (const file of files.slice(12)) sql.exec(file);
 });
 afterEach(() => { sql.close(); vi.unstubAllGlobals(); });
 

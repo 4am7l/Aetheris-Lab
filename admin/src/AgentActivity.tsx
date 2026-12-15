@@ -3,6 +3,7 @@ import { useLanguage } from "../../src/text";
 import { adminActivity } from "./api";
 
 const labels: Record<string, string> = {
+  switching_model: "جارٍ تبديل النموذج", progress_saved: "حُفظ التقدم", waiting_for_provider: "بانتظار توفر المزوّد",
   temporary_ai_interruption: "انقطاع مؤقت في خدمة الذكاء الاصطناعي", retrying_ai_request: "إعادة محاولة الاتصال بالمزود",
   switching_to_backup_provider: "التحويل إلى مزود احتياطي", continuing_assessment: "متابعة التقييم",
   all_providers_temporarily_unavailable: "جميع المزودين غير متاحين مؤقتًا",

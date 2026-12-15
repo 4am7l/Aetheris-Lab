@@ -4,6 +4,9 @@ import { defaultGeminiModel, geminiProvider } from "./gemini";
 import { readBytes } from "./http";
 
 export interface AIConfig {
+  AUTO_RECOVERY?: string;
+  QUALIFIED_MODELS?: string;
+  PRIMARY_MODEL?: string;
   GROQ_API_KEY?: string;
   CEREBRAS_API_KEY?: string;
   AI_PROVIDER?: string;

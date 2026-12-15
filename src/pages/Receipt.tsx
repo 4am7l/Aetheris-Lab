@@ -84,7 +84,7 @@ export default function Receipt() {
               </div>
               <div>
                 <span>{t("status")}</span>
-                <strong>{t(statusLabel[receipt.status])}</strong>
+                <strong>{t(("progress" in receipt && receipt.progress) || statusLabel[receipt.status])}</strong>
               </div>
             </div>
           )}

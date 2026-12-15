@@ -67,8 +67,22 @@ export async function processNextRequest(env: AgentEnv) {
     await reclaim.run();
     return;
   }
+  const durable = autonomous && env.AUTO_RECOVERY === "true";
+  if (durable) {
+    const now = Date.now();
+    const due = await db.prepare(`SELECT e.id,e.request_id,e.started FROM agent_execution e
+      JOIN public_agent_runs a ON a.id=e.id JOIN public_request_workflow w ON w.run_id=e.id
+      WHERE e.status='running' AND a.status='running' AND w.status='Analyzing' AND w.archived_at IS NULL
+      AND e.retry_at<=? AND e.lease_until>? ORDER BY e.retry_at LIMIT 1`)
+      .bind(now, now + 15000).first<{ id: string; request_id: string; started: number }>();
+    if (due) {
+      await reclaim.run();
+      await processAutonomous(db, env, due.request_id, due.id, due.started, true);
+      return;
+    }
+  }
   const startedAt = new Date();
-  const leaseUntil = startedAt.getTime() + leaseMs;
+  const leaseUntil = startedAt.getTime() + (durable ? 1800000 : leaseMs);
   const runId = crypto.randomUUID();
   const claim = db.prepare(
     `INSERT INTO public_agent_runs (id, request_id, status, started_at, lease_until, provider, model)

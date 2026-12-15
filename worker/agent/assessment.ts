@@ -73,9 +73,11 @@ export function validateAssessment(input: RequestInput, data: Snapshot) {
   return { report, evidence };
 }
 
-export async function processAutonomous(db: D1Database, env: AIConfig, request: string, run: string, started: number) {
-  const id = await runPersistentAgent(db, request, env, true, { id: run, started });
+export async function processAutonomous(db: D1Database, env: AIConfig, request: string, run: string, started: number, resume = false) {
+  const id = await runPersistentAgent(db, request, env, true, { id: run, started, resume });
+  if (!id && resume) return;
   const loaded = id ? await loadExecution(db, request, id) : null;
+  if (loaded?.data.state?.resume?.next) return;
   const now = new Date().toISOString();
   if (!loaded || loaded.status !== "awaiting_human_review") {
     await db.prepare(`UPDATE public_agent_runs SET status='failed',finished_at=?,failure_code=?

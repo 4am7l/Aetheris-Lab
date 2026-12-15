@@ -29,7 +29,7 @@ export async function activity(db: D1Database, request: string) {
       })) })) ?? [],
     evidence: state?.evidence.map(({ id, source, title, url }) => ({ id, source, title, url })) ?? [],
     limitations: state?.limitations ?? [], failure: state?.failure ?? run.failure_code,
-    usage: { calls: state?.calls, tokens: state?.tokens, uncertain: data?.usageUncertain, requests: data?.requests,
+    usage: { calls: state?.calls, tokens: state?.tokens, uncertain: data?.usageUncertain || Boolean(state?.resume?.unknownUsage), requests: data?.requests,
       functions: state?.functionCalls, failures: state?.failures, attempts: state?.replanCalls },
     events: events.results,
   };

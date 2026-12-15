@@ -403,3 +403,101 @@ it.each(["missing key", "unsupported model", "other provider"])("leaves submissi
   expect((await (await track()).json()).status).toBe("Submitted");
   expect(calls).not.toHaveBeenCalled();
 });
+
+const execution = () => sql.prepare("SELECT status, snapshot, retry_at FROM agent_execution").get()!;
+const progress = () => JSON.parse(String(execution().snapshot));
+async function drain() {
+  for (let i = 0; i < 12 && execution().status === "running"; i++) await schedule();
+}
+it.each([1,4])("continues Hydrogen quota failure on turn %i with qualified Flash Lite", async fail => {
+  env.AUTO_RECOVERY = "true";
+  env.QUALIFIED_MODELS = "gemini-3.5-flash-lite";
+  const mock = mockScience();
+  const original = mock.getMockImplementation()!;
+  let calls = 0;
+  mock.mockImplementation(async (url, init) => {
+    if (url.includes("hydrogen") && ++calls === fail) return new Response("daily", { status: 429 });
+    if (url.includes("flash-lite")) expect(String(init.body)).not.toContain("thoughtSignature");
+    return original(url, init);
+  });
+  const { track } = await submit();
+  for (let i = 0; i < fail; i++) await schedule();
+  expect(progress().state.resume.reason).toBe("daily");
+  const evidence = progress().state.evidence;
+  if (fail === 4) expect(evidence.length).toBeGreaterThan(0);
+  await Promise.all([schedule(), schedule()]);
+  expect(progress().state.calls).toBe(fail + 1);
+  await drain();
+  expect(execution().status).toBe("awaiting_human_review");
+  expect(progress().state.evidence).toEqual(expect.arrayContaining(evidence));
+  expect(progress().state.receipts.filter((r: {name:string}) => r.name === "pubchemIdentity")).toHaveLength(1);
+  expect(calls).toBe(fail);
+  expect(progress().state.tokens).toBe(700);
+  expect(await (await track()).json()).toMatchObject({ status: "Pending Review" });
+  expect(sql.prepare("SELECT * FROM public_review_decisions").get()).toBeUndefined();
+});
+it("continues across scheduled invocations from Gemini to qualified Groq", async () => {
+  env.AUTO_RECOVERY = "true";
+  env.GROQ_API_KEY = "fixture";
+  env.QUALIFIED_MODELS = models.groq;
+  mockProviderOutage();
+  await submit();
+  await schedule();
+  await drain();
+  expect(execution().status).toBe("awaiting_human_review");
+  expect(progress().state.provider).toBe("groq");
+});
+it.each([1,5])("parks all unavailable routes and bounds %i timeouts", async count => {
+  env.AUTO_RECOVERY = "true";
+  env.GROQ_API_KEY = "unqualified";
+  const mock = mockScience();
+  const original = mock.getMockImplementation()!;
+  let attempts = 0;
+  mock.mockImplementation(async (url, init) => {
+    if (++attempts <= count) throw new DOMException("timeout", "TimeoutError");
+    return original(url, init);
+  });
+  await submit();
+  await schedule();
+  await schedule();
+  expect(attempts).toBe(1);
+  for (let i = 0; i < count; i++) {
+    sql.exec("UPDATE agent_execution SET retry_at=1 WHERE status='running'; DELETE FROM model_cooldown");
+    await schedule();
+  }
+  await drain();
+  expect(execution().status).toBe(count === 1 ? "awaiting_human_review" : "interrupted");
+  expect(progress().state.calls).toBe(count === 1 ? 8 : 5);
+});
+
+it("resumes a lost model reply only after its fenced slice expires", async () => {
+  env.AUTO_RECOVERY = "true";
+  const mock = mockScience();
+  await submit();
+  sql.exec(`CREATE TRIGGER simulate_cut BEFORE UPDATE OF sequence ON agent_execution
+    WHEN OLD.generation=1 BEGIN SELECT RAISE(ABORT,'Worker cut'); END`);
+  await expect(schedule()).rejects.toThrow();
+  sql.exec("DROP TRIGGER simulate_cut");
+  await schedule();
+  expect(mock).toHaveBeenCalledTimes(1);
+  expect(progress().boundary).toBe("model_reserved");
+  sql.exec("UPDATE agent_execution SET retry_at=1,slice_until=1");
+  await schedule();
+  await drain();
+  expect(progress().state.resume.unknownUsage).toBe(1);
+  expect(execution().status).toBe("awaiting_human_review");
+});
+
+it("respects a qualified primary and preserves the request when its context is rejected", async () => {
+  env.AUTO_RECOVERY = "true";
+  env.PRIMARY_MODEL = env.QUALIFIED_MODELS = "gemini-3.5-flash-lite";
+  const mock = mockScience();
+  mock.mockResolvedValueOnce(new Response("context_length_exceeded", {status:400}));
+  const {track} = await submit();
+  await schedule();
+  expect(mock.mock.calls[0][0]).toContain("gemini-3.5-flash-lite");
+  expect(await (await track()).json()).toMatchObject({status:"Analyzing",progress:"waitingProvider"});
+  await drain();
+  expect(mock.mock.calls[1][0]).toContain("gemini-4-hydrogen");
+  expect(execution().status).toBe("awaiting_human_review");
+});

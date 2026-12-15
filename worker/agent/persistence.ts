@@ -3,7 +3,7 @@ import { z } from "zod";
 import { publicInputSchema } from "../../src/domain";
 import type { AIConfig } from "../ai";
 import { runAgent, type AgentExecutionState, type Checkpoint } from "./controller";
-import { models } from "./transport";
+import { models, routes, vendor } from "./transport";
 import { goalFor, limits, validatePlan, type AgentGoal } from "./plan";
 import { researchSchema } from "./planner";
 import { revisionSchema } from "./replanner";
@@ -18,6 +18,7 @@ async function hash(value: string) {
 }
 
 export interface Snapshot {
+  boundary?: Parameters<Checkpoint>[1];
   goal: AgentGoal;
   deadline: number;
   permissions: Permission[];
@@ -96,7 +97,7 @@ export async function loadExecution(db: D1Database, request: string, run: string
         receipt.evidenceIds.some(id => !state.evidence.some(item => item.id === id))) throw new Error("Invalid receipt");
     }
   }
-  return { status: row.status, data };
+  return { status: row.status, data, generation: row.generation };
 }
 
 // No takeover or replay, even for a well-formed snapshot. Preserve the last bytes for review.
@@ -108,7 +109,7 @@ export async function interruptExpired(db: D1Database, request: string, run: str
 }
 
 export async function runPersistentAgent(db: D1Database, request: string, config: AIConfig, enabled = false,
-  claimInfo?: { id: string; started: number }) {
+  claimInfo?: { id: string; started: number; resume?: boolean }) {
   if (enabled !== true) return null;
   const row = await db.prepare("SELECT input_json FROM public_requests WHERE id=?")
     .bind(request).first<{ input_json: string }>();
@@ -117,14 +118,26 @@ export async function runPersistentAgent(db: D1Database, request: string, config
   const run = claimInfo?.id ?? crypto.randomUUID();
   const owner = crypto.randomUUID();
   const started = claimInfo?.started ?? Date.now();
-  const deadline = started + nativeLimits.durationMs;
-  const lease = started + 240_000;
-  const data: Snapshot = {
+  const durable = config.AUTO_RECOVERY === "true" && !!claimInfo;
+  const lease = started + (durable ? 1800000 : 240000);
+  const until = Math.min(Date.now() + 210000, lease);
+  const deadline = Math.min(started + nativeLimits.durationMs, lease - 15000);
+  const prior = claimInfo?.resume ? await loadExecution(db, request, run) : null;
+  if (claimInfo?.resume && (!prior || prior.status !== "running" || prior.data.pending ||
+      !prior.data.state?.resume || prior.data.state.resume.end !== lease ||
+      !["waiting", "model_reserved", "plan_saved", "revision_saved"].includes(prior.data.boundary ?? ""))) return null;
+  const data: Snapshot = prior?.data ?? {
     goal: goalFor(input), deadline, permissions, version: null, requests: 0, usageUncertain: false,
     completed: [], fingerprints: [], matches: [], queries: [], failedQueries: [], callIds: [],
   };
   const initial = JSON.stringify(data);
-  const claim = await db.prepare(`INSERT INTO agent_execution
+  const claim = prior ? await db.prepare(`UPDATE agent_execution SET owner=?,retry_at=NULL,slice_until=?
+    WHERE id=? AND request_id=? AND generation=? AND status='running' AND retry_at<=${clock}+1
+    AND lease_until>${clock}+15000 AND EXISTS (SELECT 1 FROM public_request_workflow w
+      JOIN public_agent_runs a ON a.id=w.run_id WHERE w.request_id=? AND w.run_id=? AND a.status='running'
+      AND w.archived_at IS NULL AND w.status='Analyzing' AND a.lease_until=?)
+    RETURNING id`).bind(owner, until, run, request, prior.generation, request, run, new Date(lease).toISOString()).first()
+    : await db.prepare(`INSERT INTO agent_execution
     (id,request_id,status,owner,started,lease_until,deadline,sequence,snapshot,digest,delta)
     SELECT ?,w.request_id,'running',?,?,?,?,1,?,?,'[{"type":"run_created"}]'
     FROM public_request_workflow w JOIN public_requests p ON p.id=w.request_id
@@ -137,9 +150,42 @@ export async function runPersistentAgent(db: D1Database, request: string, config
       request, Number(Boolean(claimInfo)), run, new Date(lease).toISOString(), deadline, row.input_json).first();
   if (!claim) return null;
 
-  let generation = 0;
+  let generation = prior?.generation ?? 0;
+  const completed = data.completed;
+  const oldQueries = data.queries;
+  const stored = prior ? { ...prior.data } : undefined;
+  const available = routes(config);
+  const blocked = durable ? (await db.prepare("SELECT model,until_ms FROM model_cooldown WHERE until_ms>?")
+    .bind(Date.now()).all<{model:string; until_ms:number}>()).results : [];
+  const readyAt = (model: string) => blocked.find(b => b.model === model)?.until_ms ?? 0;
+  const previous = data.state?.resume?.model;
+  const selected = available.find(m => m === previous && !readyAt(m)) ?? available.find(m => !readyAt(m));
+  const restored: AgentExecutionState | undefined = durable ? {
+    phase: "received", calls: 0, tokens: 0, functionCalls: 0, failures: 0, replanCalls: 0, results: [],
+    evidence: [], receipts: [], revisions: [], limitations: [], ...data.state, events: [],
+    resume: { model: available[0], end: lease, attempts: 0, ...data.state?.resume },
+  } : undefined;
+  const route = restored?.resume;
+  if (restored && route) {
+    if (prior?.data.boundary === "model_reserved") {
+      // This model has no remote tools. A lost reply consumes its slot, never a scientific dispatch.
+      route.unknownUsage = (route.unknownUsage ?? 0) + 1;
+      route.attempts++;
+      restored.events.push({ type: "temporary_ai_interruption" });
+    }
+    if (prior) restored.events.push({ type: "continuing_assessment" });
+    if (selected && selected !== route.model) {
+      restored.events.push({ type: vendor(route.model) === vendor(selected)
+        ? "switching_model" : "switching_to_backup_provider" });
+    }
+    route.model = selected ?? route.model;
+    restored.provider = vendor(route.model);
+    delete route.next;
+    delete route.cooldown;
+    delete route.reason;
+  }
   let cursor = 0;
-  let receipts = 0;
+  let receipts = data.state?.receipts.length ?? 0;
   let poisoned = false;
   let session: ScienceSession | undefined;
   let priorTokens = 0;
@@ -156,16 +202,32 @@ export async function runPersistentAgent(db: D1Database, request: string, config
       priorTokens = state.tokens;
       data.usageUncertain = true;
     } else if (state.tokens > priorTokens) data.usageUncertain = false;
+    if (boundary === "waiting" && state.resume) {
+      const r = state.resume;
+      const earliest = Math.min(...available.map(m => m === r.model && r.cooldown ? r.cooldown : readyAt(m)));
+      r.next = Math.max(earliest, Date.now());
+      if (r.next >= lease - 15000) {
+        r.next = lease - 15000;
+        events.push({ type: "all_providers_temporarily_unavailable" });
+      }
+      if (r.cooldown) data.usageUncertain = false;
+      events.push({ type: r.reason === "slice" ? "progress_saved" : "waiting_for_provider" });
+    }
+    if (durable) data.boundary = boundary;
     data.state = progress;
     data.version = state.plan ? state.revisions.length : null;
     data.fingerprints = state.revisions.map(r => [r.observation.receipt, r.change.input, r.change.require].join(":"));
-    data.completed = events.flatMap(e => e.type === "step_completed" ? [e.id] : []);
+    data.completed = completed.concat(events.flatMap(e => e.type === "step_completed" ? [e.id] : []));
     data.pending = receipt && boundary !== "tool_finished"
       ? { tool: receipt.name, input: receipt.input, receipt: receipt.id } : undefined;
     if (session) {
       data.requests = session.requests;
       data.matches = [...session.matches];
-      data.queries = await Promise.all([...session.responses.keys()].map(hash));
+      data.queries = oldQueries.concat(await Promise.all([...session.responses.keys()].map(hash)));
+      if (state.resume) {
+        state.resume.seen = [...session.seenCalls ?? []];
+        state.resume.failed = [...session.failedQueries ?? []];
+      }
       data.failedQueries = await Promise.all([...(session.failedQueries ?? [])].map(hash));
       data.callIds = await Promise.all([...(session.seenCalls ?? [])].map(hash));
     }
@@ -174,7 +236,7 @@ export async function runPersistentAgent(db: D1Database, request: string, config
     if (data.pending) delta.push({ type: boundary, ...data.pending });
     if (boundary === "model_reserved") {
       const provider = state.provider ?? "gemini";
-      delta.push({ type: boundary, attempt: state.calls, provider, model: models[provider] });
+      delta.push({ type: boundary, attempt: state.calls, provider, model: state.resume?.model ?? models[provider] });
     }
     for (const item of state.receipts.slice(receipts)) {
       const detail = { receipt: item.id, tool: item.name, outcome: item.outcome, evidence: item.evidenceIds };
@@ -183,21 +245,39 @@ export async function runPersistentAgent(db: D1Database, request: string, config
     }
     if (termination) delta.push(termination);
     delta.push({ type: "checkpoint_saved", outcome: status });
+    // Arm a delayed continuation only at a boundary with no outstanding scientific work.
+    const safe = boundary === "model_reserved" || boundary === "plan_saved" || boundary === "revision_saved";
+    const retryAt = state.resume?.next ?? (durable && safe ? until : null);
     const snapshot = JSON.stringify(data);
     const digest = await checksum(request, run, generation + 1, snapshot);
     const saved = await db.prepare(`UPDATE agent_execution SET generation=generation+1,
-      snapshot=?,digest=?,delta=?,sequence=sequence+?,status=?,owner=?
+      snapshot=?,digest=?,delta=?,sequence=sequence+?,status=?,owner=?,retry_at=?,slice_until=?
       WHERE id=? AND request_id=? AND owner=? AND generation=? AND status='running'
-      AND lease_until>${clock} AND (?='failed' OR deadline>${clock}) RETURNING id`)
-      .bind(snapshot, digest, JSON.stringify(delta), delta.length, status, terminal ? null : owner,
-        run, request, owner, generation, status).first();
+      AND lease_until>${clock} AND coalesce(slice_until,lease_until)>${clock}
+      AND (?='failed' OR ?>${clock}) RETURNING id`)
+      .bind(snapshot, digest, JSON.stringify(delta), delta.length, status, terminal ? null : boundary === "waiting" ? crypto.randomUUID() : owner,
+        retryAt, durable ? until : null,
+        run, request, owner, generation, status, durable ? until : deadline).first();
     if (!saved) throw new Error("Execution fenced");
     generation++;
     cursor = events.length;
     receipts = state.receipts.length;
     poisoned = false;
   };
+  if (restored && route && route.attempts > 4) {
+    restored.intervention = true;
+    restored.phase = "failed";
+    restored.failure = "BUDGET";
+    restored.events.push({ type: "recovery_budget_exhausted" }, { type: "execution_terminated" });
+    await checkpoint(restored, "terminal");
+    return run;
+  }
+  if (restored && route && !selected) {
+    route.reason = "cooldown";
+    await checkpoint(restored, "waiting");
+    return run;
+  }
   await runAgent(input, config, { enabled: true, native: { permissions, replanning: true },
-    checkpoint, deadline, leaseUntil: lease });
+    checkpoint, restored, snapshot: stored, deadline: durable ? until - 15000 : deadline, leaseUntil: until });
   return run;
 }

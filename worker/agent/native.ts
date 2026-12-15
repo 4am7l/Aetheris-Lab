@@ -6,7 +6,7 @@ import { sendModel, type Recovery } from "./transport";
 import { SourceFailure } from "../sources";
 import type { AgentExecutionState, Checkpoint } from "./controller";
 import { AgentError, type AgentGoal, type AgentPlan, type AgentStep } from "./plan";
-import { evaluate, expansion, observations, recoverable, revise, type Gap, type Revision } from "./replanner";
+import { evaluate, expansion, observations, recoverable, revise, type Gap } from "./replanner";
 import type { researchSchema } from "./planner";
 import {
   registry, sourceReader, type NativeBudget, type Permission, type Receipt,
@@ -121,31 +121,47 @@ async function turn(config: AIConfig, contents: unknown[], available: Offer[], s
 
 export async function nativeLoop(config: AIConfig, input: RequestInput, goal: AgentGoal, plan: AgentPlan,
   research: Research, state: AgentExecutionState, budget: NativeBudget, permissions: ReadonlySet<Permission>,
-  done: Set<string>, deadline: number, adaptive: boolean, checkpoint?: Checkpoint) {
+  done: Set<string>, deadline: number, adaptive: boolean, checkpoint?: Checkpoint, snapshot?: import("./persistence").Snapshot) {
+  const r = state.resume;
   const session: ScienceSession = {
     input, budget, permissions, receipts: state.receipts, evidence: state.evidence, results: state.results,
-    requests: 0, responses: new Map(), matches: new Map(),
-    failedQueries: adaptive ? new Set() : undefined,
+    requests: snapshot?.requests ?? 0, responses: new Map(), matches: new Map(snapshot?.matches),
+    failedQueries: adaptive ? new Set(r?.failed) : undefined,
   };
-  let required: Revision["change"] | undefined;
+  let required = r?.required;
   let history: unknown[] = [{ role: "user", parts: [{ text: JSON.stringify({ goal, plan, research }) }] }];
-  const cache = new Map<string, { receipt: Receipt; output: unknown }>();
-  const seen = new Set<string>();
+  const cache = new Map<string, { receipt: Receipt; output: unknown }>(r?.cache);
+  const seen = new Set<string>(r?.seen);
   session.seenCalls = seen;
   session.reserveRead = async receipt => checkpoint?.(state, "http_reserved", session, receipt);
-  let repeats = 0;
+  let repeats = r?.repeats ?? 0;
+  async function yieldSlice(gap?: Gap) {
+    if (!r || !checkpoint) return;
+    r.gap = gap;
+    r.required = required;
+    r.cache = [...cache];
+    r.repeats = repeats;
+    r.next = Date.now();
+    r.reason = "slice";
+    await checkpoint(state, "waiting", session);
+  }
   function remaining() {
     const ms = deadline - Date.now();
     if (ms <= 0) throw new AgentError("BUDGET");
     return ms;
   }
   async function reconcile(gap: Gap) {
+    if (r) r.gap = gap;
     const revision = await revise(config, goal, session, state, plan, research, done, gap, deadline, checkpoint);
     remaining();
     state.revisions.push(revision);
     state.plan = plan = revision.graph;
     state.research = research = revision.research;
     required = revision.change;
+    if (r) {
+      r.gap = undefined;
+      r.required = required;
+    }
     state.events.push({ type: "plan_revised" });
     await checkpoint?.(state, "revision_saved", session);
     // A different graph starts a fresh turn. Never splice signed parts between histories.
@@ -156,6 +172,15 @@ export async function nativeLoop(config: AIConfig, input: RequestInput, goal: Ag
     state.phase = "executing";
     state.events.push({ type: "execution_resumed" });
   }
+  if (r?.gap) {
+    await reconcile(r.gap);
+    return yieldSlice();
+  }
+  if (r && !snapshot?.state?.plan) return yieldSlice();
+  if (r) history = [{ role: "user", parts: [{ text: JSON.stringify({
+    goal, plan, research, required, completed: [...done], observations: observations(session),
+    limitations: state.limitations, results: [...cache.values()],
+  }) }] }];
   for (let i = 0; i < budget.calls; i++) {
     if (state.functionCalls >= budget.functions || (adaptive && (session.requests >= budget.external || remaining() < 1000))) {
       throw new AgentError("BUDGET");
@@ -178,6 +203,8 @@ export async function nativeLoop(config: AIConfig, input: RequestInput, goal: Ag
     remaining();
     const calls = model.parts.flatMap(p => p.functionCall ? [p.functionCall] : []);
     if (!calls.length || model.parts.some(p => p.functionCall && p.thought)) throw new AgentError("INVALID_CALL");
+    // Leave room for fenced start/end writes, all 14 possible reads and final review writes.
+    if (r && calls.length > 8) throw new AgentError("BUDGET");
     state.functionCalls += calls.length;
     if (state.functionCalls > budget.functions || (adaptive && state.tokens >= budget.tokens)) throw new AgentError("BUDGET");
     if (adaptive && calls.length === 1 && !required) {
@@ -190,6 +217,7 @@ export async function nativeLoop(config: AIConfig, input: RequestInput, goal: Ag
           if (call.id) seen.add(call.id);
           state.phase = "evaluating";
           state.events.push({ type: "evaluation_started" });
+          if (r) return yieldSlice(gap);
           await reconcile(gap);
           continue;
         }
@@ -288,6 +316,7 @@ export async function nativeLoop(config: AIConfig, input: RequestInput, goal: Ag
       state.phase = "evaluating";
       state.events.push({ type: "evaluation_started" });
       const gap = evaluate(session, state, session.receipts.slice(startIndex));
+      if (r) return yieldSlice(gap);
       if (gap) await reconcile(gap);
       else state.phase = "executing";
     }

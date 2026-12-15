@@ -146,6 +146,26 @@ async function track(request: Request, env: Env, id: string) {
   }>();
   if (!row) return error("NOT_FOUND", 404);
   const { resultJson, ...receipt } = row;
+  if (env.AUTO_RECOVERY === "true" && (row.status === "Analyzing" || row.status === "Pending Review")) {
+    const info = await env.DB.prepare(`SELECT a.status, a.failure_code, e.retry_at,
+      json_extract(e.snapshot,'$.state.resume.reason') AS reason,
+      json_extract(e.snapshot,'$.state.resume.attempts') AS attempts,
+      (SELECT kind FROM agent_activity WHERE run_id=e.id AND kind IN
+        ('switching_model','switching_to_backup_provider','continuing_assessment') ORDER BY sequence DESC LIMIT 1) AS event
+      FROM public_request_workflow w JOIN public_agent_runs a ON a.id=w.run_id
+      JOIN agent_execution e ON e.id=a.id WHERE w.request_id=? AND a.provider='autonomous-gemini'`)
+      .bind(id).first<{status:string; failure_code:string; retry_at:number; reason:string; attempts:number; event:string}>();
+    if (info) {
+      const progress = info.status === "completed" ? "reviewReady"
+        : info.status === "failed" ? (info.attempts >= 5 || info.failure_code === "LEASE_EXPIRED"
+          ? "recoveryEnded" : "assessmentStopped")
+        : info.retry_at && info.reason && info.reason !== "slice" ? "waitingProvider"
+        : info.event === "switching_model" ? "changingModel"
+        : info.event === "switching_to_backup_provider" ? "changingProvider"
+        : info.reason === "slice" ? "savedProgress" : info.event ? "resumingAssessment" : undefined;
+      return json(publicReceiptSchema.parse({ ...receipt, progress }));
+    }
+  }
   const response = row.status === "Approved"
     ? { ...receipt, result: publicResultSchema.parse(JSON.parse(resultJson ?? "null")) }
     : receipt;

@@ -7,6 +7,17 @@ import { AgentError } from "./plan";
 import type { NativeBudget, ScienceSession } from "./tools";
 
 export const models = { gemini: defaultGeminiModel, groq: "openai/gpt-oss-120b", cerebras: "qwen-3.8-27b" } as const;
+export const lite = "gemini-3.5-flash-lite";
+export function routes(config: AIConfig) {
+  const allowed = config.QUALIFIED_MODELS?.split(",").map(s => s.trim()) ?? [];
+  const candidates = [models.gemini, lite, models.groq, models.cerebras].filter(model =>
+    model === models.gemini || (allowed.includes(model) &&
+      (model === lite || (model === models.groq ? config.GROQ_API_KEY : config.CEREBRAS_API_KEY)?.trim())));
+  return candidates.sort((a,b) => Number(b === config.PRIMARY_MODEL) - Number(a === config.PRIMARY_MODEL));
+}
+export function vendor(model: string) {
+  return model === models.groq ? "groq" : model === models.cerebras ? "cerebras" : "gemini";
+}
 type Provider = keyof typeof models;
 export interface Recovery {
   state: AgentExecutionState;
@@ -110,8 +121,13 @@ export async function sendModel(config: AIConfig, original: string, signal: Abor
     else headers.Authorization = "Bearer " + keys[provider];
     let response: Response | undefined;
     try {
-      response = await fetch(endpoints[provider], { method: "POST", redirect: "manual", headers, signal, body });
+      const endpoint = state?.resume?.model === lite ? endpoints.gemini.replace(defaultGeminiModel, lite) : endpoints[provider];
+      response = await fetch(endpoint, { method: "POST", redirect: "manual", headers, signal, body });
     } catch (error) {
+      if (state?.resume && (signal.aborted || error instanceof TypeError ||
+          (error instanceof Error && error.name === "TimeoutError"))) {
+        throw new GeminiFailure("AI_TIMEOUT");
+      }
       // Only known pre-connection failures are safe. A lost response may already have consumed tokens.
       const cause = (error as { cause?: { code?: string } })?.cause?.code;
       if (!cause || !["EAI_AGAIN", "ECONNREFUSED", "UND_ERR_CONNECT_TIMEOUT", "ENETUNREACH"].includes(cause)) {
@@ -121,6 +137,7 @@ export async function sendModel(config: AIConfig, original: string, signal: Abor
     }
     if (response?.ok) {
       const raw = await readBytes(response, bytes);
+      if (state?.resume && signal.aborted) throw new GeminiFailure("AI_TIMEOUT");
       signal.throwIfAborted();
       if (raw instanceof Response) {
         if (raw.status === 413) throw new AgentError("BUDGET");
@@ -130,13 +147,27 @@ export async function sendModel(config: AIConfig, original: string, signal: Abor
       if (attempt) state?.events.push({ type: "continuing_assessment" });
       return provider === "gemini" ? envelope : normalize(envelope, native);
     }
+    if (state?.resume && response && [400,413,429,502,503,504].includes(response.status)) {
+      const bytes = [400,429].includes(response.status) ? await readBytes(response, 8192) : null;
+      const detail = bytes instanceof Uint8Array ? new TextDecoder().decode(bytes) : "";
+      const contextLimit = response.status === 413 || (response.status === 400 &&
+        /context_length_exceeded|context window|input token count.*exceeds/i.test(detail));
+      if (response.status !== 400 || contextLimit) {
+        const now = Date.now();
+        const delay = retryAfter(response.headers.get("Retry-After"), now);
+        const daily = response.status === 429 && /per.day|daily|PerDay/i.test(detail);
+        state.resume.cooldown = now + Math.min(86400000, Math.max(delay, daily ? 86400000 : 60000));
+        state.resume.reason = contextLimit ? "context" : daily ? "daily" : "http_" + response.status;
+        throw new GeminiFailure(response.status === 429 ? "AI_RATE_LIMITED" : "AI_UNAVAILABLE");
+      }
+    }
     void response?.body?.cancel().catch(() => {});
     const status = response?.status;
     if (status !== undefined && ![429, 502, 503, 504].includes(status)) {
       throw new GeminiFailure([400, 401, 403, 404].includes(status) ? "AI_CONFIGURATION" : "AI_UNAVAILABLE");
     }
     const failure = new GeminiFailure(status === 429 ? "AI_RATE_LIMITED" : "AI_UNAVAILABLE");
-    if (!recovery || !state) throw failure;
+    if (!recovery || !state || state.resume) throw failure;
     state.events.push({ type: "temporary_ai_interruption" });
     const { budget, checkpoint, session } = recovery;
     const revision = state.phase === "replanning";

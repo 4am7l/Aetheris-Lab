@@ -282,7 +282,9 @@ export type ApprovedResult = z.infer<typeof finalResultSchema>;
 export const publicResultSchema = finalResultSchema.omit({ reviewerId: true, decision: true });
 export type PublicResult = z.infer<typeof publicResultSchema>;
 export const publicReceiptSchema = z.discriminatedUnion("status", [
-  receiptMetadata.extend({ status: publicRequestStatusSchema.exclude(["Approved"]) }),
+  receiptMetadata.extend({ status: publicRequestStatusSchema.exclude(["Approved"]),
+    progress: z.enum(["savedProgress", "waitingProvider", "changingModel", "changingProvider",
+      "resumingAssessment", "recoveryEnded", "assessmentStopped", "reviewReady"]).optional() }),
   receiptMetadata.extend({ status: z.literal("Approved"), result: publicResultSchema }),
 ]);
 export type PublicReceipt = z.infer<typeof publicReceiptSchema>;
