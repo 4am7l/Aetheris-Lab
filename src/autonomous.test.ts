@@ -406,8 +406,21 @@ it.each(["missing key", "unsupported model", "other provider"])("leaves submissi
 
 const execution = () => sql.prepare("SELECT status, snapshot, retry_at FROM agent_execution").get()!;
 const progress = () => JSON.parse(String(execution().snapshot));
+// The hosted cron ticks a minute apart. Local SQLite and Node clocks can
+// disagree by several ms on Windows. Wait for the D1 claim clock to catch
+// up only for checkpoints already eligible in Node, never skip a cooldown.
+async function tick() {
+  const due = Number(execution()?.retry_at);
+  if (due && due <= Date.now()) {
+    const clock = sql.prepare("SELECT CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) AS ms");
+    for (let i = 0; i < 10 && Number(clock.get()?.ms) < due; i++) {
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+  }
+  return schedule();
+}
 async function drain() {
-  for (let i = 0; i < 12 && execution().status === "running"; i++) await schedule();
+  for (let i = 0; i < 12 && execution().status === "running"; i++) await tick();
 }
 it.each([1,4])("continues Hydrogen quota failure on turn %i with qualified Flash Lite", async fail => {
   env.AUTO_RECOVERY = "true";
@@ -421,11 +434,11 @@ it.each([1,4])("continues Hydrogen quota failure on turn %i with qualified Flash
     return original(url, init);
   });
   const { track } = await submit();
-  for (let i = 0; i < fail; i++) await schedule();
+  for (let i = 0; i < fail; i++) await tick();
   expect(progress().state.resume.reason).toBe("daily");
   const evidence = progress().state.evidence;
   if (fail === 4) expect(evidence.length).toBeGreaterThan(0);
-  await Promise.all([schedule(), schedule()]);
+  await Promise.all([tick(), tick()]);
   expect(progress().state.calls).toBe(fail + 1);
   await drain();
   expect(execution().status).toBe("awaiting_human_review");
@@ -442,7 +455,7 @@ it("continues across scheduled invocations from Gemini to qualified Groq", async
   env.QUALIFIED_MODELS = models.groq;
   mockProviderOutage();
   await submit();
-  await schedule();
+  await tick();
   await drain();
   expect(execution().status).toBe("awaiting_human_review");
   expect(progress().state.provider).toBe("groq");
@@ -458,12 +471,12 @@ it.each([1,5])("parks all unavailable routes and bounds %i timeouts", async coun
     return original(url, init);
   });
   await submit();
-  await schedule();
-  await schedule();
+  await tick();
+  await tick();
   expect(attempts).toBe(1);
   for (let i = 0; i < count; i++) {
     sql.exec("UPDATE agent_execution SET retry_at=1 WHERE status='running'; DELETE FROM model_cooldown");
-    await schedule();
+    await tick();
   }
   await drain();
   expect(execution().status).toBe(count === 1 ? "awaiting_human_review" : "interrupted");
@@ -478,11 +491,11 @@ it("resumes a lost model reply only after its fenced slice expires", async () =>
     WHEN OLD.generation=1 BEGIN SELECT RAISE(ABORT,'Worker cut'); END`);
   await expect(schedule()).rejects.toThrow();
   sql.exec("DROP TRIGGER simulate_cut");
-  await schedule();
+  await tick();
   expect(mock).toHaveBeenCalledTimes(1);
   expect(progress().boundary).toBe("model_reserved");
   sql.exec("UPDATE agent_execution SET retry_at=1,slice_until=1");
-  await schedule();
+  await tick();
   await drain();
   expect(progress().state.resume.unknownUsage).toBe(1);
   expect(execution().status).toBe("awaiting_human_review");
@@ -494,7 +507,7 @@ it("respects a qualified primary and preserves the request when its context is r
   const mock = mockScience();
   mock.mockResolvedValueOnce(new Response("context_length_exceeded", {status:400}));
   const {track} = await submit();
-  await schedule();
+  await tick();
   expect(mock.mock.calls[0][0]).toContain("gemini-3.5-flash-lite");
   expect(await (await track()).json()).toMatchObject({status:"Analyzing",progress:"waitingProvider"});
   await drain();
@@ -524,7 +537,7 @@ it("retains a validated plan after three planning and two post-inspection outage
   for (let i = 0; i < 9; i++) {
     // Advance the mock scheduler past the relevant cooldowns.
     sql.exec("UPDATE agent_execution SET retry_at=1 WHERE status='running'; DELETE FROM model_cooldown");
-    await schedule();
+    await tick();
   }
   expect(execution().status).toBe("awaiting_human_review");
   expect(progress().state.calls).toBe(9);
@@ -548,7 +561,7 @@ it("persists increasing cooldowns and never serves a failed run as an approved r
   for (const seconds of [60,120,240,240,240]) {
     sql.exec("UPDATE agent_execution SET retry_at=1 WHERE status='running'; DELETE FROM model_cooldown");
     const start = Date.now();
-    await schedule();
+    await tick();
     expect(Number(sql.prepare("SELECT until_ms FROM model_cooldown").get()?.until_ms)).toBeGreaterThanOrEqual(start + seconds * 1000);
   }
   expect(execution().status).toBe("interrupted");
