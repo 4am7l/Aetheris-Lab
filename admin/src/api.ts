@@ -1,3 +1,4 @@
+import type { AdminTextKey } from "./i18n";
 import type { PublicRequestStatus } from "../../src/domain";
 import type { AdminManageAction, AdminRequestDetail, AdminRequestList } from "../../src/review";
 
@@ -87,4 +88,20 @@ export function adminImage(id: string, imageId: string) {
 export type Activity = NonNullable<Awaited<ReturnType<typeof import("../../worker/agent/activity").activity>>>;
 export function adminActivity(id: string, signal: AbortSignal) {
   return adminRequest<Activity>(root + "/" + id + "/activity", signal);
+}
+
+export function reviewFailure(error: unknown): AdminTextKey {
+  if (!(error instanceof AdminError)) return "reviewNetwork";
+  if (error.status === 401 || error.status === 403) return "reviewSession";
+  if (error.status === 413) return "reviewLarge";
+  switch (error.code) {
+    case "INVALID_EVIDENCE": return "checkEvidence";
+    case "INCOMPLETE": return "checkRun";
+    case "STALE_REVIEW": return "adminStale";
+    case "MIXTURE_EVIDENCE_REQUIRED": return "mixtureSourceRequired";
+    case "WASTE_MIXTURE_EVIDENCE_REQUIRED": return "wasteMixtureEvidenceRequired";
+    case "WASTE_REVIEW_REQUIRED": return "verifyWaste";
+    case "INVALID_REVIEW": return "reviewRejected";
+    default: return error.status === 409 ? "adminStale" : "reviewNetwork";
+  }
 }

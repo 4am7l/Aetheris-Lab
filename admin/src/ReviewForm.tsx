@@ -16,7 +16,7 @@ import { useAdminText as useText } from "./text";
 import { useLanguage } from "../../src/text";
 import type { AdminTextKey } from "./i18n";
 import { supportedWasteSelection } from "../../src/wasteAssessment";
-import { AdminError } from "./api";
+import { reviewFailure } from "./api";
 import { Notice } from "../../src/ui";
 
 type Draft = Record<"conditions" | "hazards" | "incompatibilities" | "storage" | "container" | "limitations", string>;
@@ -28,22 +28,6 @@ const fieldLabels = {
   container: "containerAssessment",
   limitations: "limitations",
 } as const;
-
-export function reviewFailure(error: unknown): AdminTextKey {
-  if (!(error instanceof AdminError)) return "reviewNetwork";
-  if (error.status === 401 || error.status === 403) return "reviewSession";
-  if (error.status === 413) return "reviewLarge";
-  switch (error.code) {
-    case "INVALID_EVIDENCE": return "checkEvidence";
-    case "INCOMPLETE": return "checkRun";
-    case "STALE_REVIEW": return "adminStale";
-    case "MIXTURE_EVIDENCE_REQUIRED": return "mixtureSourceRequired";
-    case "WASTE_MIXTURE_EVIDENCE_REQUIRED": return "wasteMixtureEvidenceRequired";
-    case "WASTE_REVIEW_REQUIRED": return "verifyWaste";
-    case "INVALID_REVIEW": return "reviewRejected";
-    default: return error.status === 409 ? "adminStale" : "reviewNetwork";
-  }
-}
 
 export function ReviewForm({ request, busy, onSubmit, failure }: {
   failure?: unknown;

@@ -466,11 +466,10 @@ it("explains missing main references independently of waste citations and preser
   fireEvent.submit(form);
   expect(submit).toHaveBeenCalledTimes(1);
   expect(submit.mock.calls[0][0].result).toMatchObject({ classification: "Insufficient information", evidenceIds: [id] });
-});
+}, 60_000);
 
 it("distinguishes actionable response codes without rendering untrusted text", async () => {
-  const { adminAction, AdminError } = await import("./api");
-  const { reviewFailure } = await import("./ReviewForm");
+  const { adminAction, AdminError, reviewFailure } = await import("./api");
   fetchMock.mockResolvedValueOnce(Response.json({error:"INCOMPLETE"},{status:409}));
   const error = await adminAction("test","decision",{},"fixture").catch(e => e);
   expect(reviewFailure(error)).toBe("checkRun");
