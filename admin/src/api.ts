@@ -10,7 +10,7 @@ interface ReviewerSession {
 }
 
 export class AdminError extends Error {
-  constructor(public readonly status: number) {
+  constructor(public readonly status: number, public readonly code?: string) {
     super("Review request failed");
   }
 }
@@ -28,7 +28,10 @@ async function adminRequest<T>(path: string, signal?: AbortSignal, body?: unknow
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (!response.ok) throw new AdminError(response.status);
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    throw new AdminError(response.status, typeof payload?.error === "string" ? payload.error : undefined);
+  }
   if (response.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase() !== "application/json") {
     // Static-only Pages deployments can serve index.html on API URLs.
     throw new AdminError(404);

@@ -223,6 +223,8 @@ it("reviews independent declarations and submits corrected bilingual scientific 
   fireEvent.click(screen.getByRole("checkbox", { name: adminText("reviewAttestation") }));
   fireEvent.click(screen.getByRole("button", { name: adminText("publishConfirm") }));
   expect(approval).not.toHaveBeenCalled();
+  expect(screen.getByText(adminText("verifyWaste"))).toBeTruthy();
+  expect((reviewTextbox(adminText("reviewerNotes")) as HTMLTextAreaElement).value).toBe("Reviewer assessment.");
   fireEvent.click(verified);
   fireEvent.click(screen.getByRole("button", { name: adminText("publishConfirm") }));
   await waitFor(() => expect(approval).toHaveBeenCalledWith(expect.objectContaining({
@@ -431,4 +433,49 @@ it.each(["http", "network"])("shows a retryable %s failure during navigation", a
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByText("first detail")).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("explains missing main references independently of waste citations and preserves input on correction", async () => {
+  const { ReviewForm } = await import("./ReviewForm");
+  const submit = vi.fn();
+  const id = crypto.randomUUID();
+  const request: AdminRequestDetail = {
+    ...detail(crypto.randomUUID()), status: "Pending Review",
+    run: { id: crypto.randomUUID(), status: "completed", provider: "autonomous-gemini", model: null, failureCode: null },
+    report: { identities: [], gaps: [], assessment: null, autonomous: { limited: true, limitations: [] },
+      wasteAssessment: { classifications: ["Undetermined"], basis: "insufficient", supportedClassifications: [],
+        missing: [{ code: "identity" }], referenceIds: [id], hazardReferenceIds: [] } },
+    evidence: [{ id, source: "PubChem", solution: "A", kind: "identity", title: "Test citation",
+      url: "https://pubchem.ncbi.nlm.nih.gov/compound/962", excerpt: "fixture", retrievedAt: createdAt }],
+  };
+  const { container } = render(<ReviewForm request={request} busy={false} onSubmit={submit} />);
+  const form = container.querySelector("form")!;
+  for (const field of form.querySelectorAll<HTMLTextAreaElement>("textarea[required]")) {
+    if (!field.value) fireEvent.change(field, { target: { value: "Insufficient information for a conclusion." } });
+  }
+  fireEvent.submit(form);
+  expect(screen.getByText(adminText("verifyReport"))).toBeTruthy();
+  expect(screen.getByText(adminText("verifyWaste"))).toBeTruthy();
+  fireEvent.click(screen.getByLabelText(adminText("reviewAttestation")));
+  fireEvent.click(screen.getByLabelText(adminText("wasteAttestation")));
+  fireEvent.submit(form);
+  expect(submit).not.toHaveBeenCalled();
+  expect(screen.getAllByText(adminText("publicationSource"))).toHaveLength(2);
+  const primary = screen.getByRole("group", { name: adminText("evidenceSelection") });
+  fireEvent.click(within(primary).getByRole("checkbox"));
+  fireEvent.submit(form);
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(submit.mock.calls[0][0].result).toMatchObject({ classification: "Insufficient information", evidenceIds: [id] });
+});
+
+it("distinguishes actionable response codes without rendering untrusted text", async () => {
+  const { adminAction, AdminError } = await import("./api");
+  const { reviewFailure } = await import("./ReviewForm");
+  fetchMock.mockResolvedValueOnce(Response.json({error:"INCOMPLETE"},{status:409}));
+  const error = await adminAction("test","decision",{},"fixture").catch(e => e);
+  expect(reviewFailure(error)).toBe("checkRun");
+  expect(reviewFailure(new AdminError(409,"STALE_REVIEW"))).toBe("adminStale");
+  expect(reviewFailure(new AdminError(400,"INVALID_EVIDENCE"))).toBe("checkEvidence");
+  expect(reviewFailure(new AdminError(403,"FORBIDDEN"))).toBe("reviewSession");
+  expect(reviewFailure(new AdminError(500,"untrusted"))).toBe("reviewNetwork");
 });

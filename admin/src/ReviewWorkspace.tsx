@@ -178,16 +178,19 @@ function RequestReview({ id, csrfToken }: { id: string; csrfToken: string }) {
     mutationFn: ({ action, body }: { action: "decision" | "retry"; body: unknown }) =>
       adminAction(id, action, body, csrfToken),
     retry: false,
-    onError(error) {
+    // Keep an unsuccessful review mounted. A failed refetch would discard unsaved fields.
+    onSettled: (_, error, variables) => {
       if (error instanceof AdminError && [401, 403].includes(error.status)) {
         void client.invalidateQueries({ queryKey: sessionQueryKey });
       }
+      if (variables.action === "decision" && error &&
+        !(error instanceof AdminError && error.code === "STALE_REVIEW")) return;
+      return Promise.all([
+        client.invalidateQueries({ queryKey }),
+        client.invalidateQueries({ queryKey: ["admin", "queue"] }),
+        client.invalidateQueries({ queryKey: ["impact-overview"] }),
+      ]);
     },
-    onSettled: () => Promise.all([
-      client.invalidateQueries({ queryKey }),
-      client.invalidateQueries({ queryKey: ["admin", "queue"] }),
-      client.invalidateQueries({ queryKey: ["impact-overview"] }),
-    ]),
     gcTime: 0,
   });
   const request = detail.isSuccess ? detail.data : undefined;
@@ -200,7 +203,7 @@ function RequestReview({ id, csrfToken }: { id: string; csrfToken: string }) {
       <PageHeading title={t("adminRequest")} />
       {detail.isPending && <p role="status">{t("loading")}</p>}
       {detail.isError && <ReadError error={detail.error} retry={() => void detail.refetch()} />}
-      {mutation.isError && <Notice kind="error">
+      {mutation.isError && (mutation.variables.action === "retry" || request?.status !== "Pending Review") && <Notice kind="error">
         {t(mutation.error instanceof AdminError && mutation.error.status === 409 ? "adminStale" : "adminWriteError")}
       </Notice>}
       {mutation.isSuccess && <div role="status">
@@ -261,6 +264,7 @@ function RequestReview({ id, csrfToken }: { id: string; csrfToken: string }) {
           </div>}
           {!archived && request.status === "Pending Review" && request.run && (
             <ReviewForm key={request.run.id} request={request} busy={mutation.isPending}
+              failure={mutation.isError && mutation.variables.action === "decision" ? mutation.error : undefined}
               onSubmit={(body) => mutation.mutate({ action: "decision", body })} />
           )}
           {request.review && (

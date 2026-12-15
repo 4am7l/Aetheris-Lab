@@ -1,6 +1,19 @@
 import { ar, en, type TextKey } from "../../src/i18n";
 
 const adminEn = {
+  publicationSource: "Select at least one reference under “Select references for publication” or add an external HTTPS source. Waste and section citations are separate.",
+  verifyWaste: "Confirm the waste review after your last edit. Editing waste details clears this confirmation.",
+  verifyReport: "Confirm the final assessment and evidence review before publishing.",
+  checkSource: "Enter a title and a valid HTTPS URL without embedded credentials for each added source, or remove unused entries.",
+  checkSections: "Check both languages in each scientific section. Use 1–1,200 characters per text and at most 20 references.",
+  checkWaste: "Check the waste classification, both languages for each field (1–1,200 characters), and up to 20 citations.",
+  checkText: "Complete required fields with nonblank text. Use up to 12 items per list and 2,500 characters per item or field.",
+  checkEvidence: "Choose up to 20 valid publication references from this request. Remove stale selections.",
+  checkRun: "Check the current run. Only completed autonomous drafts can be published. Limited drafts require Insufficient information.",
+  reviewSession: "Sign in again in another tab, then retry from this form. Keep this page open to retain your edits.",
+  reviewNetwork: "Save was not confirmed. Check the request status in another tab before retrying. Keep this form open.",
+  reviewRejected: "The server rejected the review. Check the required fields, citations and both confirmations.",
+  reviewLarge: "The review is too large. Shorten text or remove duplicate sources before retrying.",
   geminiScientificReport: "Gemini scientific assessment",
   evidenceScientificReport: "Evidence and calculation assessment",
   insufficientGrounding: "Gemini analysis requires matched evidence or a supported calculation. This request is ready for manual review.",
@@ -150,6 +163,19 @@ type ReviewerKey = keyof typeof adminEn;
 export type AdminTextKey = TextKey | ReviewerKey;
 
 const adminAr: Record<ReviewerKey, string> = {
+  publicationSource: "اختر مرجعًا واحدًا على الأقل ضمن «اختر المراجع المراد نشرها» أو أضف مصدرًا خارجيًا برابط HTTPS. مراجع النفايات والأقسام منفصلة.",
+  verifyWaste: "أكّد مراجعة النفايات بعد آخر تعديل. تعديل تفاصيل النفايات يلغي هذا التأكيد.",
+  verifyReport: "أكّد مراجعة التقييم النهائي والأدلة قبل النشر.",
+  checkSource: "أدخل عنوانًا ورابط HTTPS صالحًا دون بيانات دخول لكل مصدر مضاف أو احذف المدخلات غير المستخدمة.",
+  checkSections: "راجع اللغتين في كل قسم علمي. استخدم من حرف إلى ١٢٠٠ حرف لكل نص وبحد أقصى ٢٠ مرجعًا.",
+  checkWaste: "راجع تصنيف النفايات ونص كل حقل باللغتين (من حرف إلى ١٢٠٠ حرف) وبحد أقصى ٢٠ مرجعًا.",
+  checkText: "أكمل الحقول المطلوبة بنص غير فارغ. الحد ١٢ بندًا لكل قائمة و٢٥٠٠ حرف لكل بند أو حقل.",
+  checkEvidence: "اختر ما يصل إلى ٢٠ مرجعًا صالحًا للنشر من هذا الطلب واحذف الاختيارات القديمة.",
+  checkRun: "تحقق من حالة التنفيذ. لا يمكن نشر مسودة آلية غير مكتملة. المسودة محدودة الأدلة تتطلب نتيجة «معلومات غير كافية».",
+  reviewSession: "سجّل الدخول مجددًا في تبويب آخر ثم أعد المحاولة من هذا النموذج. اترك الصفحة مفتوحة للاحتفاظ بتعديلاتك.",
+  reviewNetwork: "لم يتأكد الحفظ. تحقق من حالة الطلب في تبويب آخر قبل إعادة المحاولة واترك هذا النموذج مفتوحًا.",
+  reviewRejected: "رفض الخادم المراجعة. راجع الحقول المطلوبة والمراجع وتأكيدَي المراجعة.",
+  reviewLarge: "حجم المراجعة كبير. اختصر النص أو احذف المراجع المكررة ثم أعد المحاولة.",
   geminiScientificReport: "التقييم العلمي من Gemini",
   evidenceScientificReport: "التقييم المستند إلى الأدلة والحسابات",
   insufficientGrounding: "يتطلب تحليل Gemini أدلة مرتبطة بهوية محددة أو حساباً مدعوماً. الطلب جاهز للمراجعة اليدوية.",
