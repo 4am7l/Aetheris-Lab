@@ -2,7 +2,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { z } from "zod";
 import { publicInputSchema } from "../../src/domain";
 import type { AIConfig } from "../ai";
-import { recoveryExhausted, runAgent, type AgentExecutionState, type Checkpoint } from "./controller";
+import { callCeiling, recoveryExhausted, runAgent, type AgentExecutionState, type Checkpoint } from "./controller";
 import { models, routes, vendor } from "./transport";
 import { goalFor, limits, validatePlan, type AgentGoal } from "./plan";
 import { researchSchema } from "./planner";
@@ -68,7 +68,11 @@ export async function loadExecution(db: D1Database, request: string, run: string
   const state = data.state;
   if (state) {
     const count = z.int().nonnegative();
-    count.max(nativeLimits.calls).parse(state.calls);
+    if (state.resume) {
+      count.max(7).parse(state.resume.attempts);
+      count.max(Math.min(state.calls, state.resume.attempts)).parse(state.resume.httpFailures ?? 0);
+    }
+    count.max(callCeiling(state)).parse(state.calls);
     count.max(nativeLimits.external).parse(data.requests);
     count.max(nativeLimits.replanCalls).parse(state.replanCalls);
     count.parse(state.tokens);

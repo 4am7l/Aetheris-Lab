@@ -528,21 +528,21 @@ it("retains a validated plan after three planning and two post-inspection outage
     if (n === 2) throw new TypeError("private network error");
     if (n === 3) throw new DOMException("timeout", "TimeoutError");
     if (n === 6 || n === 7) return new Response("private body", { status: 503 });
-    if (n === 9) return Response.json({ candidates: [{ finishReason: "STOP",
-      content: { role: "model", parts: [{functionCall:{name:"finish",args:{input:"request"}}}] } }],
-      usageMetadata: { totalTokenCount: 100 } });
     return original(url, init);
   });
   const { track } = await submit();
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < 12; i++) {
     // Advance the mock scheduler past the relevant cooldowns.
     sql.exec("UPDATE agent_execution SET retry_at=1 WHERE status='running'; DELETE FROM model_cooldown");
     await tick();
   }
   expect(execution().status).toBe("awaiting_human_review");
-  expect(progress().state.calls).toBe(9);
+  expect(progress().state.calls).toBe(12);
+  expect(progress().state.resume.httpFailures).toBe(3);
+  expect(progress().state.resume.unknownUsage).toBe(2);
+  expect(progress().state.revisions).toHaveLength(1);
   expect(progress().state.resume.attempts).toBe(5);
-  expect(progress().state.receipts.map((r:{name:string}) => r.name)).toEqual(["inspect","inspect","pubchemIdentity","finish"]);
+  expect(progress().state.receipts.map((r:{name:string}) => r.name)).toEqual(["inspect","inspect","pubchemIdentity","pubchemSafety","niosh","finish"]);
   expect(progress().state.evidence.length).toBeGreaterThan(0);
   const logs = sql.prepare("SELECT detail FROM agent_activity WHERE kind='temporary_ai_interruption' ORDER BY sequence")
     .all().map(row => JSON.parse(String(row.detail)));

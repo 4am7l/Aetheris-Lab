@@ -33,9 +33,16 @@ export function recoveryExhausted(state: AgentExecutionState) {
   return !!r && (r.attempts > (state.plan ? 6 : 4) || (r.consecutive ?? r.attempts) > 4);
 }
 
+// Preserve the ten model turns for science. Only a confirmed transient
+// HTTP rejection can consume one of four extra transport slots.
+export function callCeiling(state: Pick<AgentExecutionState, "resume">) {
+  return nativeLimits.calls + Math.min(state.resume?.httpFailures ?? 0, 4);
+}
+
 export interface AgentExecutionState {
   resume?: {
     model: string; end: number; attempts: number; next?: number; reason?: string; cooldown?: number;
+    httpFailures?: number;
     consecutive?: number;
     modelFailures?: Record<string, number>;
     gap?: import("./replanner").Gap; required?: Revision["change"]; repeats?: number;
@@ -91,7 +98,7 @@ export async function runAgent(raw: unknown, config: AIConfig, options: Options 
   const emit = (event: AgentEvent) => state.events.push(event);
   const started = Date.now();
   const native = options.native;
-  const ceiling = native ? { ...limits, ...nativeLimits } : limits;
+  const ceiling = native ? { ...limits, ...nativeLimits, calls: callCeiling(state) } : limits;
   const budget = { ...ceiling, ...options.budget, ...native?.limits };
   const deadline = Math.min(options.deadline ?? Infinity, started + budget.durationMs, (options.leaseUntil ?? Infinity) - 15_000);
   function checkTime() {
@@ -197,6 +204,10 @@ export async function runAgent(raw: unknown, config: AIConfig, options: Options 
       emit({ type: "temporary_ai_interruption" });
       if (timeout) r.unknownUsage = (r.unknownUsage ?? 0) + 1;
       r.reason ??= timeout ? "timeout" : "unavailable";
+      if (/^http_(429|502|503|504)$/.test(r.reason) || r.reason === "daily") {
+        r.httpFailures = (r.httpFailures ?? 0) + 1;
+        budget.calls = callCeiling(state);
+      }
       const failures = r.modelFailures ??= {};
       const count = failures[r.model] = (failures[r.model] ?? 0) + 1;
       r.cooldown = Math.max(r.cooldown ?? 0, Date.now() + 60_000 * 2 ** Math.min(count - 1, 2));
