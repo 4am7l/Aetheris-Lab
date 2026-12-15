@@ -1,3 +1,4 @@
+import { total, type GreenRecord } from "./green";
 import { jsPDF } from "jspdf";
 import type { AssessmentImpactValues, AssessmentStatistics, ImpactMetric, ImpactOverview } from "./contracts";
 import { download, words, type LabLanguage } from "./client";
@@ -124,6 +125,31 @@ function limitations(lang: LabLanguage): Row[] {
   ];
 }
 
+function preventionRows(records:GreenRecord[], lang:LabLanguage, overview=false):Row[] {
+  const t=(en:string,ar:string)=>words(lang,en,ar);
+  const section=(items:GreenRecord[],title:string):Row[]=>{
+    const values=total(items);
+    return [
+      {heading:true,text:title+(overview?" · "+items.length:"")},
+      ...([["cost","JOD",t("Estimated savings","الوفر التقديري")],
+        ["material","JOD",t("Material value","قيمة المواد")],
+        ["liters","L",t("Waste avoided","النفايات المتجنبة")],
+        ["carbon","kg CO₂e",t("Avoided emissions","الانبعاثات المتجنبة")]] as const).flatMap(([key,unit,label])=>{
+        const value=values[key];
+        return value===null?[]:[{text:label+" · "+ltr(lang,numberLabel(lang,value,unit))}];
+      }),
+    ];
+  };
+  const confirmed=records.filter(r=>r.action);
+  return [
+    ...section(records,t("Hypothetical prevention","سيناريو افتراضي لمنع الهدر")),
+    ...(overview?section(confirmed,t("User-confirmed subset · estimated","منها بتأكيد المستخدم · تقديري")):
+      [{text:confirmed.length?t("Action confirmed by user","أكد المستخدم الإجراء"):t("No confirmed action","لا يوجد إجراء مؤكّد")}]),
+    {text:t("Preserving stock may prevent mixed waste. No mixing assumed. Estimates cover measured volumes and applicable reference rates only. Missing indicators are omitted. These are not audited savings.",
+      "قد يحول حفظ المواد دون تولد نفايات مختلطة. لا يُفترض حدوث خلط. التقديرات للأحجام المقاسة والقيم المرجعية المنطبقة فقط. تُحذف المؤشرات الناقصة. الوفورات غير مدقّقة.")},
+  ];
+}
+
 export function operationPdf(id: string, data: AssessmentStatistics, lang: LabLanguage) {
   const t = (en: string, ar: string) => words(lang, en, ar);
   const amount = (value: number | null, unit: string) => ltr(lang, numberLabel(lang, value, unit));
@@ -138,13 +164,14 @@ export function operationPdf(id: string, data: AssessmentStatistics, lang: LabLa
         + " · " + amount(row.inputEstimate.co2e, "kg CO₂e") }] : []),
       { text: row.document + " · " + t("Page", "الصفحة") + " " + row.page + " · " + t("Row", "السطر") + " " + row.rowNumber },
     ]),
-    { text: t("Guide values describe the assessed material and sit outside the savings totals.", "تصف قيم الدليل المادة المقيّمة وتبقى خارج مجاميع الوفورات.") },
+    { text: t("Guide values describe the assessed material and are excluded from audited savings.", "تصف قيم الدليل المادة المقيّمة وتبقى خارج مجاميع الوفورات المدققة.") },
   ] : [];
   saveReport(t("Assessment impact", "أثر التقييم"), lang, [
     { text: t("Assessment", "التقييم") + " · " + ltr(lang, id) },
     { text: t("Approval date", "تاريخ الاعتماد") + " · " + ltr(lang, data.completedAt?.slice(0, 10) ?? numberLabel(lang, null)) },
     { text: t("Input volume assessed", "حجم المدخلات المقيّمة") + " · " + amount(data.assessed.liters, "L") },
     { text: t("Input mass assessed", "كتلة المدخلات المقيّمة") + " · " + amount(data.assessed.kilograms, "kg") },
+    ...preventionRows(data.green?[data.green]:[],lang),
     ...metricRows(lang, data), ...guideRows, ...limitations(lang),
   ], "aetheris-impact-" + id + "-" + lang + ".pdf");
 }
@@ -157,6 +184,7 @@ export function overviewPdf(data: ImpactOverview, lang: LabLanguage, scope: stri
     { text: scope }, { text: period },
     { text: t("Assessments", "التقييمات") + " · " + data.totals.assessments },
     { text: t("Approved assessments", "التقييمات المعتمدة") + " · " + data.totals.approved },
+    ...preventionRows(data.green??[],lang,true),
     ...metricRows(lang, values, totals),
     { text: t("Historical trends by assessment date", "الاتجاهات التاريخية حسب تاريخ التقييم"), heading: true },
     ...impactGroups.flatMap((group) => [

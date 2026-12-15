@@ -32,6 +32,9 @@ export function GreenTotals({rows}:{rows:GreenRecord[]}){
     <Figures data={total(confirmed)} count={confirmed.length}/>
     <h3>{t("Potential if all inputs were preserved","الأثر المحتمل عند الحفاظ على جميع المدخلات")}</h3>
     <Figures data={total(rows)} count={rows.length}/>
+    <p className="muted">{t("Assessments with a price estimate","تقييمات بتقدير سعري")} · <bdi>{rows.filter(r=>r.cost!==null).length}/{rows.length}</bdi>
+    {" · "}{t("With applicable carbon factors","بعوامل كربونية منطبقة")} · <bdi>{rows.filter(r=>r.carbon!==null).length}/{rows.length}</bdi></p>
+    {rows.length>0 && rows.every(r=>r.carbon===null)&&<p>{t("No measured volume with a confirmed match to a guide formulation and concentration.","لا يوجد حجم مقاس بتركيبة وتركيز مطابقين للدليل بشكل مؤكد.")}</p>}
     <p>{t("Potential includes confirmed actions. Do not add the two. Estimates cover known inputs only. A dash means no applicable data. These figures are separate from audited outcomes.",
     "يشمل المحتمل الحالات المؤكدة فلا تجمعهما. التقدير للمدخلات القابلة للحساب فقط. تشير الشرطة إلى غياب بيانات مناسبة. تبقى هذه القيم منفصلة عن النتائج المدققة.")}</p>
     <details className="impact-details" open><summary>{t("Environmental history by assessment month","سجل الأثر البيئي حسب شهر التقييم")}</summary>
@@ -63,6 +66,7 @@ export function GreenSummary({id,api,owner=false}:{id:string;api:LabApi;owner?:b
     {query.isPending&&<p role="status">{t("Calculating…","جارٍ الحساب…")}</p>}
     {d&&<>
       <Figures data={d}/>
+      {d.lines.some(l=>l.liters===null)&&<p>{t("Full-volume confirmation requires measured liquid volumes for both inputs.","يتطلب تأكيد الحفاظ على الكميتين حجمًا مقاسًا لكل سائل.")}</p>}
       <p>{d.incompatible?t("Keeping incompatible inputs separate may preserve stock and avoid hazardous mixed waste.","قد يحافظ فصل المواد غير المتوافقة على المخزون ويجنب تكوين نفايات مختلطة خطرة."):
       t("Avoiding an unnecessary mixture may preserve materials and reduce waste treatment.","قد يسهم تجنّب الخلط غير الضروري في حفظ المواد وتقليل معالجة النفايات.")} {t("No mixing or savings assumed. This is not safety clearance.","لا يفترض التقدير حدوث خلط أو وفر فعلي، ولا يمنح تصريحًا بالخلط.")}</p>
       {d.partial&&<div role="note"><strong>{t("Partial estimates","تقديرات جزئية")}</strong>
@@ -72,8 +76,9 @@ export function GreenSummary({id,api,owner=false}:{id:string;api:LabApi;owner?:b
       <details className="impact-details"><summary>{t("Prices, assumptions and calculations","الأسعار والافتراضات وطريقة الحساب")}</summary>
       {d.lines.map(l=><div key={l.side}><h4>{l.side} · <bdi>{l.name}</bdi> · {format(l.liters,"L")}</h4>
       {l.rate!==undefined&&<>
+        {!l.matched && <p>{t("Illustrative price for the guide formulation only. The submitted concentration or grade has not been matched.","سعر استرشادي لتركيبة الدليل فقط. لم تُثبت مطابقة التركيز أو الدرجة المدخلة.")}</p>}
         <p>{t("Guide concentration and provisional waste category","تركيز الدليل وتصنيف النفايات الأولي")} · {l.strength} · {l.waste}</p>
-        <p>{l.source?<a href={l.source} target="_blank" rel="noreferrer">{t("Jordan retail proxy","سعر تجزئة أردني استرشادي")}</a>:t("Material estimate from combined guide rate","قيمة المادة المقدرة من سعر الدليل الإجمالي")+" ("+format(l.guide!,"JOD/L")+")"} · {format(l.rate,"JOD/L")} + {format(l.disposal!,"JOD/L")} {t("disposal","للتخلص")} · {format(l.cost,"JOD")}</p>
+        <p>{l.source?<a href={l.source} target="_blank" rel="noreferrer">{t("Jordan retail proxy","سعر تجزئة أردني استرشادي")} · {l.source.includes("abchemjo")?"12.60 JOD / 2.5 L":"3.50 JOD / 1 L"}</a>:t("Material estimate from combined guide rate","قيمة المادة المقدرة من سعر الدليل الإجمالي")+" ("+format(l.guide!,"JOD/L")+")"} · {format(l.rate,"JOD/L")} + {format(l.disposal!,"JOD/L")} {t("disposal","للتخلص")} · {format(l.cost,"JOD")}</p>
         {l.factor!==undefined&&<p>{format(l.factor,"kg CO₂e/L")} × {format(l.liters,"L")} = {format(l.carbon,"kg CO₂e")}</p>}
       </>}</div>)}
       <p>{t("Scenario assumes all documented liquid would be discarded and replaced. Sum liters × (purchase + disposal). Carbon uses only matched guide factors. Guide rates are provisional. Without retail pricing, material is the combined rate less modeled disposal.",
