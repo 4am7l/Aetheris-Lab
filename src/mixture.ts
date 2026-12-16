@@ -40,10 +40,11 @@ export const mixtureResult = z.strictObject({
   identities: z.array(z.strictObject({side:z.enum(["A","B"]),name:text,formula:text,cid:z.number().int().positive()})).max(2),
 });
 export type Mixture = z.infer<typeof mixtureResult>;
-export type Proposal = Mixture & { unresolved:boolean; incomplete:boolean; conflict:boolean };
+export type Proposal = Mixture & { unresolved:boolean; incomplete:boolean; conflict:boolean; evidenceConflict?:boolean };
 
 export function allowed(proposal: Proposal, limited: boolean, decision: Verdict, independent: boolean) {
   if (decision === "insufficient") return true;
+  if (proposal.evidenceConflict) return false;
   if (decision === "potential" && proposal.verdict === "potential" && proposal.support === "interaction" &&
       !proposal.unresolved && !proposal.conflict) return true;
   if (limited || proposal.unresolved) return false;
@@ -70,6 +71,7 @@ export function groundedEdits(proposal:Proposal, decision:Verdict, edits:Narrati
     for (const key of keys) {
       const phrase=edits[key][lang].trim();
       if (phrase===proposal.narrative[key][lang].trim()) continue;
+      if (proposal.evidenceConflict && ["outcome","explanation","uncertainty"].includes(key)) return false;
       if (/\p{Nd}/u.test(phrase)) return false;
     }
   }

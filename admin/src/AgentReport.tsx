@@ -147,8 +147,11 @@ export function AgentReport({ request, children }: { request: AdminRequestDetail
       <Fold icon="search" title={t("retrievedEvidence")} count={unique.length + (report?.research?.records.length ?? 0)}>
         {report?.research?.records.map(r=><article key={r.url}>
           <a className="text-link" href={r.url} target="_blank" rel="noreferrer"><bdi>{r.title}</bdi></a>
-          <p>{r.scope==="lead" ? (language==="ar"?"بيانات ببليوغرافية فقط، لا تثبت التفاعل":"Bibliographic lead only. No reaction established.") :
-            (language==="ar"?"استرجاع مباشر لبيانات المادة":"Direct substance record")} · {r.side} · {r.retrievedAt}</p>
+          <p>{r.source && <bdi>{r.source} · </bdi>}{r.scope==="pair"
+            ? (language==="ar"?"رصد في ملخص يخص المادتين. مدى انطباقه على العينتين غير متحقق منه.":"Pair observation from an abstract. Applicability to these samples is unverified.")
+            : r.scope==="lead"
+              ? (language==="ar"?"نتيجة بحث للمراجعة":"Literature search result for review")
+              : (language==="ar"?"استرجاع مباشر لبيانات المادة":"Direct substance record")} · {r.side} · {r.retrievedAt}</p>
           <blockquote dir="auto">{r.excerpt}</blockquote>
         </article>)}
         {report?.mixture?.sources.filter(source=>!evidence.some(item=>item.url===source.url) && !report.research?.records.some(r=>r.url===source.url)).map(source=>
