@@ -82,7 +82,7 @@ export function ReviewForm({ request, busy, onSubmit, failure }: {
     const needsMixtureSource = approval && classification === "Compatible under documented conditions" && !externalSources.length;
     const errors = new Set<AdminTextKey>();
     if (approval && !selected.length && !externalSources.length) errors.add("publicationSource");
-    if (approval && proposal && !supported(choice)) errors.add("mixtureSourceRequired");
+    if (approval && proposal && choice !== "insufficient" && !supported(choice)) errors.add("mixtureSourceRequired");
     if (approval && proposal && narrative && !groundedEdits(proposal,choice,narrative)) errors.add("checkText");
     if (approval && proposal && !confirmed) errors.add("verifyReport");
     if (needsMixtureSource) errors.add("mixtureSourceRequired");
@@ -168,7 +168,7 @@ export function ReviewForm({ request, busy, onSubmit, failure }: {
                 const key = name as keyof Draft;
                 const list = key === "hazards" || key === "incompatibilities" || key === "limitations";
                 return <TextField key={name} fullWidth multiline label={proposal && key==="hazards" ? (lang==="ar"?"مخاطر المواد المنفردة":"Individual substance hazards") : t(fieldLabels[key])} value={value}
-                  required={key !== "hazards" && key !== "incompatibilities"}
+                  required={key === "conditions" && classification === "Compatible under documented conditions"}
                   helperText={list ? t("lineItems")
                     : (key === "storage" || key === "container") ? t("adminNotAssessed") : undefined}
                   slotProps={{ htmlInput: { maxLength: list ? 6000 : 2500 } }}
@@ -180,7 +180,7 @@ export function ReviewForm({ request, busy, onSubmit, failure }: {
                   <legend>{t("evidenceSelection")}</legend>
                   {request.evidence.map((item) => (
                     <FormControlLabel key={item.id} label={<bdi>{item.solution} · {item.title}</bdi>}
-                      control={<Checkbox disabled={selected.length >= 20 && !selected.includes(item.id)} checked={selected.includes(item.id)} onChange={(_, checked) => {setConfirmed(false);
+                      control={<Checkbox disabled={selected.length >= 20 && !selected.includes(item.id)} checked={selected.includes(item.id)} onChange={(_, checked) => {
                         setSelected((current) => checked ? [...current, item.id] : current.filter((id) => id !== item.id));}
                       } />} />
                   ))}
@@ -188,7 +188,7 @@ export function ReviewForm({ request, busy, onSubmit, failure }: {
               )}
               {classification === "Compatible under documented conditions" &&
                 <Notice kind="warning">{t("mixtureSourceRequired")}</Notice>}
-              <ReviewerSources sources={externalSources} onChange={value=>{setExternalSources(value);setConfirmed(false);}} />
+              <ReviewerSources sources={externalSources} onChange={setExternalSources} />
               <ScientificSectionEditor request={request} sections={scientificSections} onChange={setScientificSections} />
               {wasteAssessment && <WasteAssessmentEditor request={request} value={wasteAssessment} onChange={setWasteAssessment} />}
               <FormControlLabel label={t("reviewAttestation")}
