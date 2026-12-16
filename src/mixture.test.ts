@@ -38,6 +38,9 @@ it("binds the NIOSH class rule to both identities in either order",()=>{
     const {report,evidence}=fixture(submitted,reverse?[14798,313]:undefined);
     const result=assessMixture(submitted,report,evidence);
     expect(result.verdict).toBe("incompatible");
+    expect(result.narrative.outcome.en).toContain("neutralization");
+    expect(result.narrative.hazards.ar).toContain("الحرارة");
+    expect(result.sources.some(s=>s.url.endsWith("/chemical/1499"))).toBe(true);
     expect(result.sources.filter(s=>s.url.includes("cdc.gov"))).toHaveLength(2);
     expect(allowed(result,false,"compatible",true)).toBe(false);
     expect(result.narrative.explanation.ar).toContain("NIOSH");

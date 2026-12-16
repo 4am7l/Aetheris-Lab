@@ -73,6 +73,9 @@ export function assessMixture(input:RequestInput, report:PreliminaryReport, evid
   });
   const interaction=direct.length>0 || pair.length>0;
   sources.push(...direct.map(source),...pair.map(g=>({title:g.title,url:"https://www.cdc.gov/niosh/npg/npgd"+g.page+".html"})));
+  const aqueousPair=pair.length>0 && [input.a,input.b].every(s=>s.solvent==="Water" && s.state==="Liquid");
+  if (aqueousPair) sources.push({title:"NOAA CAMEO · Sodium hydroxide solution · Reactivity profile",
+    url:"https://cameochemicals.noaa.gov/chemical/1499"});
   const calc=report.calculation;
   const model=calc?.status==="calculated"?calc:null;
   if(model) sources.push(...model.references.map(source));
@@ -81,7 +84,12 @@ export function assessMixture(input:RequestInput, report:PreliminaryReport, evid
   const verdict=report.autonomous?.limited || unresolved?"insufficient":scoped?"incompatible":
     interaction?"potential":incomplete?"insufficient":"indeterminate";
   const support=interaction?"interaction":model?"model":"insufficient";
-  const outcome=interaction?both("The identified pair presents an incompatibility concern. The exact outcome in these formulations is unresolved.",
+  const outcome=aqueousPair?both(
+    scoped?"Acid–base neutralization is expected, with heat release. The extent depends on the actual composition and amounts.":
+      "If the submitted aqueous compositions are correct, acid–base neutralization may release heat. The extent is unresolved.",
+    scoped?"يُتوقع تعادل حمضي قاعدي يصاحبه انطلاق حرارة. يعتمد مدى التفاعل على التركيب والكميات الفعلية.":
+      "إذا صحت التراكيب المائية المقدمة فقد يحدث تعادل حمضي قاعدي تنطلق معه حرارة. لم يُحسم مدى التفاعل."):
+    interaction?both("The identified pair presents an incompatibility concern. The exact outcome in these formulations is unresolved.",
     "تشير هوية المادتين إلى احتمال عدم التوافق. لم تُحسم النتيجة الدقيقة لهاتين التركيبتين."):
     model ? (isSaltBalance(model)?
       both("The model gives a nominal concentration of "+Number(model.molPerLPerIon.toPrecision(6))+" mol/L per ion in the combined solution.",
@@ -103,12 +111,15 @@ export function assessMixture(input:RequestInput, report:PreliminaryReport, evid
   return {identities,unresolved,incomplete,conflict,verdict,support,
     sources:[...new Map(sources.map(s=>[s.url,s])).values()],
     narrative:{outcome,explanation,
-      hazards:interaction?both("Contact may cause a hazardous interaction. Its severity is unknown.","قد يؤدي التلامس إلى تفاعل خطر غير معلوم الشدة."):
+      hazards:aqueousPair?both("Heat release can cause local heating. Residual corrosivity cannot be ruled out.",
+        "قد يؤدي انطلاق الحرارة إلى تسخين موضعي. ولا يمكن استبعاد بقاء خواص أكّالة للمزيج."):
+        interaction?both("Contact may cause a hazardous interaction. Its severity is unknown.","قد يؤدي التلامس إلى تفاعل خطر غير معلوم الشدة."):
         both("Mixture hazards remain uncharacterized. Absence of a reported interaction does not establish safety.",
           "لم تتحدد مخاطر المزيج. غياب دليل على التفاعل لا يثبت السلامة."),
       action:both("Keep separate. Obtain a qualified assessment of the exact formulations before considering use together.",
         "أبقِ المادتين منفصلتين واطلب تقييمًا متخصصًا للتركيبتين قبل النظر في استخدامهما معًا."),
-      uncertainty:both("Reference identities do not verify physical samples. Products, final pH and thermal effects have not been established.",
+      uncertainty:aqueousPair?both("The records support a qualitative interaction only. Sample composition, temperature rise, residual acidity or alkalinity and final pH are unverified.",
+        "تدعم المراجع تفاعلًا نوعيًا فقط. لم يُتحقق من التركيب الفعلي أو مقدار ارتفاع الحرارة أو الحموضة أو القلوية المتبقية أو الأس الهيدروجيني النهائي."):both("Reference identities do not verify physical samples. Products, final pH and thermal effects have not been established.",
         "الهويات المرجعية لا تثبت محتويات العينات الفعلية. لم تُحدد النواتج أو الأس الهيدروجيني النهائي أو التأثيرات الحرارية."),
       missing:missing.length?both(missing.map(m=>m.en).join("; "),missing.map(m=>m.ar).join("، ")):
         both("Verify actual formulations against their safety data sheets.","تحقق من التركيب الفعلي بمطابقة نشرات بيانات السلامة.")}};
