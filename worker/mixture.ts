@@ -54,22 +54,38 @@ export function assessMixture(input:RequestInput, report:PreliminaryReport, evid
   const incomplete=unresolved || missing.length>0;
   const [a,b]=identities;
   const pair=unresolved?[]:guide.filter(g=>(g.cid===a.cid && g.partner===b.cid)||(g.cid===b.cid && g.partner===a.cid));
+  const normalize = (value: string) => value.normalize("NFKC").trim().toLowerCase()
+    .replace(/\s+/g, " ").replace(/\.$/, "");
+  function identifiers(other: Proposal["identities"][number]) {
+    const aliases = new Set([normalize(other.name), "cid " + other.cid, "pubchem cid " + other.cid]);
+    for (const entry of evidence) {
+      if (entry.solution !== other.side || entry.kind !== "identity" || entry.source !== "NIOSH") continue;
+      if (entry.title.endsWith(" · Synonyms")) {
+        for (const alias of entry.excerpt.split(/[,;]/).map(normalize)) if (alias.length > 2) aliases.add(alias);
+      } else if (/^CAS \d{2,7}-\d{2}-\d$/.test(entry.excerpt)) {
+        aliases.add(normalize(entry.excerpt));
+        aliases.add(entry.excerpt.slice(4));
+      }
+    }
+    return aliases;
+  }
   // Only exact members of the structured CDC incompatibility list qualify.
   // Never match arbitrary substrings, negative prose, GHS hazards or user notes.
   const direct=evidence.filter(e=>{
     if(unresolved || e.kind!=="incompatibility") return false;
     const other=e.solution==="A"?b:a;
+    const aliases=identifiers(other);
     if (e.source==="PubChem") {
       const self=e.solution==="A"?a:b;
       const expected="https://pubchem.ncbi.nlm.nih.gov/compound/"+self.cid+"#";
       if (!e.url.startsWith(expected) || !e.title.endsWith("Hazardous Reactivities and Incompatibilities")) return false;
       const match=/^incompatible with ([^.;]+)\.?$/i.exec(e.excerpt);
-      return !!match && other.name.length>2 && match[1].trim().toLowerCase()===other.name.toLowerCase();
+      return !!match && match[1].split(/,| and /i).some(token=>aliases.has(normalize(token)));
     }
     if(e.source!=="NIOSH" ||
       !/^https:\/\/www\.cdc\.gov\/niosh\/npg\/npgd\d{4}\.html$/i.test(e.url) ||
       !e.title.endsWith("Incompatibilities & Reactivities")) return false;
-    return other.name.length>2 && e.excerpt.split("[")[0].split(/[,;]/).some(s=>s.trim().toLowerCase()===other.name.toLowerCase());
+    return e.excerpt.split("[")[0].split(/[,;]/).some(token=>aliases.has(normalize(token)));
   });
   const interaction=direct.length>0 || pair.length>0;
   sources.push(...direct.map(source),...pair.map(g=>({title:g.title,url:"https://www.cdc.gov/niosh/npg/npgd"+g.page+".html"})));
@@ -89,8 +105,9 @@ export function assessMixture(input:RequestInput, report:PreliminaryReport, evid
       "If the submitted aqueous compositions are correct, acid–base neutralization may release heat. The extent is unresolved.",
     scoped?"يُتوقع تعادل حمضي قاعدي يصاحبه انطلاق حرارة. يعتمد مدى التفاعل على التركيب والكميات الفعلية.":
       "إذا صحت التراكيب المائية المقدمة فقد يحدث تعادل حمضي قاعدي تنطلق معه حرارة. لم يُحسم مدى التفاعل."):
-    interaction?both("The identified pair presents an incompatibility concern. The exact outcome in these formulations is unresolved.",
-    "تشير هوية المادتين إلى احتمال عدم التوافق. لم تُحسم النتيجة الدقيقة لهاتين التركيبتين."):
+    interaction?both(
+    "The cited incompatibility records flag contact between "+a.name+" and "+b.name+". A hazardous interaction is possible. The records do not establish the outcome for the submitted formulations.",
+    "تشير مراجع عدم التوافق إلى خطر محتمل عند تلامس "+a.name+" و"+b.name+". لا تحدد المراجع النتيجة للتركيبتين المقدمتين."):
     model ? (isSaltBalance(model)?
       both("The model gives a nominal concentration of "+Number(model.molPerLPerIon.toPrecision(6))+" mol/L per ion in the combined solution.",
         "يعطي النموذج تركيزًا اسميًا لكل أيون في المحلول المدمج قدره "+Number(model.molPerLPerIon.toPrecision(6))+" mol/L."):

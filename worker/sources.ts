@@ -360,6 +360,9 @@ async function nioshProfile(cas: string, { page, title }: { page: string; title:
   if (fields.get("CAS No.") !== cas) return [];
 
   const evidence: Citation[] = [{ source: "NIOSH", kind: "identity", title, url, excerpt: "CAS " + cas }];
+  const synonyms = fields.get("Synonyms & Trade Names");
+  if (synonyms) evidence.push({ source: "NIOSH", kind: "identity", title: title + " · Synonyms",
+    url, excerpt: synonyms.slice(0, 900) });
   for (const [heading, value] of fields) {
     const citation = nioshCitation(title, url, heading, value);
     if (citation) evidence.push(citation);

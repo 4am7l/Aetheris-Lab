@@ -80,3 +80,15 @@ it("uses an exact pair statement without promoting a loose name match",()=>{
   expect(assessMixture(submitted,report,[...evidence,item]).support).toBe("insufficient");
   expect(assessMixture(submitted,report,[...evidence,{...item,excerpt:"Incompatible with Water."}]).verdict).toBe("potential");
 });
+
+it("checks a verified synonym and CAS against incompatibility records without quantitative inputs", () => {
+  const submission = {...input, b: {...input.b, name:"Water", formula:"H2O", quantity:"Unknown"}};
+  const {report,evidence}=fixture(submission,[313,962]);
+  const reference="https://www.cdc.gov/niosh/npg/npgd0332.html";
+  const identity:Evidence={...evidence[1],source:"NIOSH",url:reference,title:"Fixture · Synonyms",excerpt:"Dihydrogen monoxide"};
+  const cas:Evidence={...identity,title:"Fixture",excerpt:"CAS 7732-18-5"};
+  for (const excerpt of ["Dihydrogen monoxide","7732-18-5","CID 962"]) {
+    const interaction:Evidence={...evidence[0],source:"NIOSH",kind:"incompatibility",url:reference,title:"Fixture · Incompatibilities & Reactivities",excerpt};
+    expect(assessMixture(submission,report,[...evidence,identity,cas,interaction]).verdict).toBe("potential");
+  }
+});

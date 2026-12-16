@@ -101,9 +101,13 @@ export function AgentReport({ request, children }: { request: AdminRequestDetail
                 </div>
               ))}
           </Fold>
+          {report.mixture && !request.approvedResult && <p>{report.mixture.narrative.explanation[language]}</p>}
           <ScientificAssessment request={request} />
         </Fold>
         <Fold icon="verified_user" title={ar?"المخاطر الكيميائية والتفاعلات":"Chemical hazards and interactions"} count={unique.filter(([e])=>e.kind!=="identity").length}>
+          {report.mixture && !request.approvedResult && <Fold title={ar?"مخاطر دمج المحلولين":"Mixture-specific hazards"}>
+            <p>{report.mixture.narrative.hazards[language]}</p>
+          </Fold>}
           {(["A","B"] as const).map(side => {
             const items = unique.filter(([e])=>e.solution===side && e.kind!=="identity");
             return <Fold key={side} title={t("solution")+" "+side} count={items.length}>
@@ -124,6 +128,7 @@ export function AgentReport({ request, children }: { request: AdminRequestDetail
         {report.calculation && <CalculationReport report={report.calculation} explanation={report.calculationExplanation} />}
         {waste && <WasteAssessmentSection assessment={{ ...waste, sources: [...wasteSources.values()] }} />}
         <Fold icon="info" title={ar?"القيود العلمية وعدم اليقين":"Scientific limitations and uncertainty"} count={report.gaps.length}>
+          {report.mixture && !request.approvedResult && <p>{report.mixture.narrative.missing[language]}</p>}
           {report.gaps.length>0 && <Fold title={t("evidenceGaps")}>
             <ul>{report.gaps.map(({code,solution})=><li key={code+(solution??"")}>{solution && t("solution")+" "+solution+" · "}{t(gapLabels[code])}</li>)}</ul>
           </Fold>}
@@ -140,6 +145,8 @@ export function AgentReport({ request, children }: { request: AdminRequestDetail
         </>
       }
       <Fold icon="search" title={t("retrievedEvidence")} count={unique.length}>
+        {report?.mixture?.sources.filter(source=>!evidence.some(item=>item.url===source.url)).map(source=>
+          <p key={source.url}><a className="text-link" href={source.url} target="_blank" rel="noreferrer">{source.title}</a></p>)}
         {evidence.length === 0 && <p className="muted">{t("noRetrievedEvidence")}</p>}
         {unique.map(([item,...aliases]) => (
           <Fold key={item.id} title={[item.source,item.solution, item.solution==="A"?request.input.a.name:request.input.b.name,item.title].join(" · ")}>

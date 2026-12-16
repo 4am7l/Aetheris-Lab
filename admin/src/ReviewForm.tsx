@@ -73,7 +73,7 @@ export function ReviewForm({ request, busy, onSubmit, failure }: {
         ...(proposal?{mixture:{verdict:choice,narrative,confirmed}}:{}),
         hazards: items(fields.hazards),
         incompatibilities: items(fields.incompatibilities),
-        limitations: items(fields.limitations),
+        limitations: proposal && narrative ? [narrative.uncertainty[lang]] : items(fields.limitations),
         evidenceIds: selected, externalSources, attestation,
         ...(scientificSections.length ? { scientificSections } : {}),
         ...(wasteAssessment ? { wasteAssessment } : {}),
@@ -164,10 +164,10 @@ export function ReviewForm({ request, busy, onSubmit, failure }: {
                   <MenuItem key={option} value={option}>{t(resultLabel[option])}</MenuItem>
                 ))}
               </TextField>}
-              {Object.entries(fields).map(([name, value]) => {
+              {Object.entries(fields).filter(([name])=>!proposal || name!=="limitations").map(([name, value]) => {
                 const key = name as keyof Draft;
                 const list = key === "hazards" || key === "incompatibilities" || key === "limitations";
-                return <TextField key={name} fullWidth multiline label={t(fieldLabels[key])} value={value}
+                return <TextField key={name} fullWidth multiline label={proposal && key==="hazards" ? (lang==="ar"?"مخاطر المواد المنفردة":"Individual substance hazards") : t(fieldLabels[key])} value={value}
                   required={key !== "hazards" && key !== "incompatibilities"}
                   helperText={list ? t("lineItems")
                     : (key === "storage" || key === "container") ? t("adminNotAssessed") : undefined}

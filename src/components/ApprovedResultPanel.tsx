@@ -24,7 +24,8 @@ export function ApprovedResultPanel({ result, admin = false }: { result: PublicR
   science.forEach(f => f.sources.forEach(s => include(s, scientificLabels[f.topic][language])));
   result.wasteAssessment?.sources.forEach(s => include(s,t("chemicalWasteAssessment")));
   const warnings = [...new Set([...result.hazards,...result.incompatibilities])];
-  const limits = [...new Set(result.limitations)];
+  const limits = [...new Set(result.limitations)].filter(item =>
+    !result.mixture || !Object.values(result.mixture.narrative.uncertainty).includes(item));
   const groups = [
     [ar?"التحليل العلمي":"Scientific analysis","science",science.filter(f=>!["safety","exposure","fire","environment","stoichiometry","concentrations","uncertainty","missing"].includes(f.topic))],
     [ar?"الحسابات العلمية":"Scientific calculations","assignment",science.filter(f=>["stoichiometry","concentrations"].includes(f.topic))],
@@ -41,7 +42,7 @@ export function ApprovedResultPanel({ result, admin = false }: { result: PublicR
     {!result.mixture && <h2>{t(resultLabel[result.classification])}</h2>}
     <Notice kind="warning">{t("approval")}
       {result.wasteAssessment && <p>{result.wasteAssessment.hazards[language]}</p>}
-      {warnings.map(item=><p key={item} dir="auto">{item}</p>)}
+      {!result.mixture && warnings.map(item=><p key={item} dir="auto">{item}</p>)}
       {science.filter(f=>["safety","exposure","fire","environment"].includes(f.topic)).map((f,i)=><p key={i} className="preserve-lines">{f[language]}</p>)}
     </Notice>
     <p dir="auto"><strong>{t("storage")} · </strong>{result.storage}</p>
@@ -50,12 +51,19 @@ export function ApprovedResultPanel({ result, admin = false }: { result: PublicR
     {!admin && <Controls print />}
     {result.mixture && <JointDetails data={result.mixture}/>}
     <Fold icon="assignment" title={t("documentedConditions")}><p dir="auto">{result.conditions}</p></Fold>
-    {groups.map(([title,icon,items])=>items.length>0 && <Fold key={icon} icon={icon} title={title} count={items.length}>{findings(items)}</Fold>)}
-    <Fold icon="verified_user" title={result.mixture?(ar?"مخاطر دمج المحلولين":"Mixture-specific hazards"):t("hazards")} count={result.mixture?undefined:warnings.length}>
-      {result.mixture && <p>{result.mixture.narrative.hazards[language]}</p>}
-
+    {result.mixture && !groups[0][2].length && <Fold icon="science" title={groups[0][0]}>
+      <p>{result.mixture.narrative.explanation[language]}</p>
+    </Fold>}
+    {groups.map(([title,icon,items])=>items.length>0 && <Fold key={icon} icon={icon} title={title} count={items.length}>{icon==="science" && result.mixture && <p>{result.mixture.narrative.explanation[language]}</p>}{findings(items)}</Fold>)}
+    <Fold icon="verified_user" title={t("hazards")} count={result.mixture?undefined:warnings.length}>
+      {result.mixture && <>
+        <Fold title={ar?"مخاطر دمج المحلولين":"Mixture-specific hazards"}><p>{result.mixture.narrative.hazards[language]}</p></Fold>
+        {!!warnings.length && <Fold title={ar?"المخاطر الأخرى الموثقة":"Other documented hazards"}>
+          {warnings.map(item=><p key={item} dir="auto">{item}</p>)}
+        </Fold>}
+      </>}
       <Fold title={t("storage")}><p dir="auto">{result.container}</p></Fold>
-      {result.incompatibilities.length>0 && <Fold title={t("incompatibilities")}>{result.incompatibilities.map(item=><p dir="auto" key={item}>{item}</p>)}</Fold>}
+      {!result.mixture && result.incompatibilities.length>0 && <Fold title={t("incompatibilities")}>{result.incompatibilities.map(item=><p dir="auto" key={item}>{item}</p>)}</Fold>}
     </Fold>
     <Fold icon="search" title={t("references")} count={sources.size}>
       {[...sources].sort((a,b)=>a[1].url.localeCompare(b[1].url)).map(([key,s])=>

@@ -174,7 +174,7 @@ export function operationPdf(id: string, data: AssessmentStatistics, lang: LabLa
     { text: t("Input mass assessed", "كتلة المدخلات المقيّمة") + " · " + amount(data.assessed.kilograms, "kg") },
     ...preventionRows(data.green?[data.green]:[],lang),
     ...(mixture ? [
-      {text:t("Mixture Assessment Result","نتيجة دمج المحلولين"),heading:true},
+      {text:t("Expected Mixture Outcome","النتيجة المتوقعة لدمج المحلولين"),heading:true},
       {text:labels[mixture.verdict][lang==="ar"?1:0]},
       {text:t("Evidence sufficiency","كفاية الأدلة")+" · "+({
         reviewed:t("Reviewer-supplied pair evidence","دليل خاص بالمزيج من المراجع"),

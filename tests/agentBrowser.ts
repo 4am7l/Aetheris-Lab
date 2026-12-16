@@ -33,7 +33,7 @@ export async function inspectInBrowser(env: Env, receipt: CreatedReceipt, sessio
     const page = await context.newPage();
     page.setDefaultTimeout(35_000);
     await page.goto(origin + "/requests/" + receipt.id);
-    await page.getByRole("heading",{name:"Mixture Assessment Result"}).waitFor();
+    await page.getByRole("heading",{name:"Expected Mixture Outcome"}).waitFor();
     await page.getByRole("button",{name:"Expand all"}).first().click();
     const panel = page.locator(".agent-activity");
     await panel.getByText("Current plan", { exact: true }).waitFor();
@@ -46,13 +46,13 @@ export async function inspectInBrowser(env: Env, receipt: CreatedReceipt, sessio
     await page.addInitScript(r => localStorage.setItem("aetheris.receipt.v1." + r.id, JSON.stringify(r)), receipt);
     await page.goto(site + "/requests/" + receipt.id + "/receipt");
     const result=page.locator(".approved-result");
-    await result.getByRole("heading",{name:"Mixture Assessment Result"}).waitFor();
+    await result.getByRole("heading",{name:"Expected Mixture Outcome"}).waitFor();
     if(process.env.AETHERIS_SCREENSHOTS) await result.screenshot({path:"../../outputs/mixture-en.png"});
     await result.getByRole("button",{name:"Expand all"}).click();
     await result.getByText("Mixture evidence required").waitFor();
     await result.getByRole("button",{name:"Collapse all"}).click();
     await page.getByText("العربية",{exact:true}).click();
-    await result.getByText("نتيجة دمج المحلولين").waitFor();
+    await result.getByText("النتيجة المتوقعة لدمج المحلولين").waitFor();
     await page.setViewportSize({width:390,height:900});
     await page.waitForTimeout(350);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
