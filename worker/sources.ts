@@ -526,3 +526,45 @@ export function scientificSources(runId: string) {
     return { identity, evidence, gaps };
   };
 }
+
+
+/** CAMEO-attributed annotations delivered by PubChem, not an independent
+ * CAMEO prediction or proof of compatibility. Preserve original provenance. */
+export async function cameoDeposits(cid: number, read = retrieve): Promise<Citation[]> {
+  const data = await read(pubchem + "/rest/pug_view/data/compound/" + cid + "/JSON", 4 * 1024 * 1024);
+  if (!data) return [];
+  const record = z.object({ Record: z.object({
+    RecordNumber: z.literal(cid),
+    Reference: z.array(z.object({ ReferenceNumber: z.int(), SourceName: z.string().optional(), URL: z.string().optional() })),
+    Section: z.array(z.unknown()),
+  }) }).parse(JSON.parse(data)).Record;
+  const refs = new Map<number, string>();
+  for (const ref of record.Reference) {
+    if (ref.SourceName?.trim().toLowerCase() === "cameo chemicals" &&
+        ref.URL && /^https:\/\/cameochemicals\.noaa\.gov\/chemical\/\d+\/?$/.test(ref.URL)) {
+      refs.set(ref.ReferenceNumber, ref.URL);
+    }
+  }
+  const found: Citation[] = [];
+  function visit(raw: unknown, depth: number) {
+    const parsed = annotations.safeParse(raw);
+    if (!parsed.success || depth > 8 || found.length >= 8) return;
+    const section = parsed.data;
+    if (incompatibilityHeadings.has(section.TOCHeading)) {
+      for (const item of section.Information ?? []) {
+        const url = refs.get(item.ReferenceNumber ?? -1);
+        if (!url) continue;
+        for (const line of item.Value?.StringWithMarkup ?? []) {
+          const excerpt = line.String.replace(/\s+/g, " ").trim().slice(0, 900);
+          if (excerpt && found.length < 8 && !found.some(e => e.excerpt === excerpt)) {
+            found.push({ source: "PubChem", kind: "incompatibility",
+              title: "CAMEO Chemicals (via PubChem) · " + section.TOCHeading, url, excerpt });
+          }
+        }
+      }
+    }
+    for (const child of section.Section ?? []) visit(child, depth + 1);
+  }
+  for (const section of record.Section) visit(section, 0);
+  return found;
+}
