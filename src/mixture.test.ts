@@ -55,7 +55,7 @@ it("retains the qualitative concern when conditions are incomplete and respects 
   const limited=assessMixture(data,{...report,autonomous:{limited:true,limitations:[]}},evidence);
   expect(limited.verdict).toBe("potential");
   expect(limited.support).toBe("interaction");
-  expect(allowed(limited,true,"potential",true)).toBe(false);
+  expect(allowed(limited,true,"potential",false)).toBe(true);
   expect(allowed(limited,true,"incompatible",true)).toBe(false);
 });
 it("does not resolve unknowns, contradictory identifiers or unsupported calculations by guessing",()=>{
@@ -92,4 +92,18 @@ it("checks a verified synonym and CAS against incompatibility records without qu
     const interaction:Evidence={...evidence[0],source:"NIOSH",kind:"incompatibility",url:reference,title:"Fixture · Incompatibilities & Reactivities",excerpt};
     expect(assessMixture(submission,report,[...evidence,identity,cas,interaction]).verdict).toBe("potential");
   }
+});
+
+it("binds a class warning to the opposite CID and never infers a specific reaction",()=>{
+  const data={...input,a:{...sample,name:"Fixture A"},b:{...sample,name:"Fixture B",quantity:"Unknown"}};
+  const {report,evidence}=fixture(data,[123,456]);
+  const list:Evidence={...evidence[0],source:"NIOSH",kind:"incompatibility",title:"A · Incompatibilities & Reactivities",
+    url:"https://www.cdc.gov/niosh/npg/npgd0001.html",excerpt:"Oxidizers, metals"};
+  const hazard:Evidence={...evidence[1],kind:"hazard",title:"B · GHS Classification",
+    url:evidence[1].url+"#GHS%20Classification",excerpt:"H272: fixture"};
+  const check=(e:Evidence)=>assessMixture(data,report,[...evidence,list,e]);
+  expect(check(hazard).verdict).toBe("potential");
+  expect(check(hazard).sources).toContainEqual({title:hazard.title,url:hazard.url});
+  expect(check({...hazard,url:evidence[0].url+"#GHS%20Classification"}).support).toBe("insufficient");
+  expect(check({...hazard,excerpt:"H225: fixture"}).support).toBe("insufficient");
 });

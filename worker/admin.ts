@@ -162,7 +162,9 @@ async function decide(request: Request, env: Env, requestId: string, reviewer: s
     const draft = draftRow?.report_json ? JSON.parse(draftRow.report_json) as PreliminaryReport : undefined;
     if (draftRow?.provider === "autonomous-gemini") {
       if (draftRow.status !== "completed" || !draft?.autonomous) return error("INCOMPLETE", 409);
-      if (draft.autonomous.limited && authored.classification !== "Insufficient information") {
+      const warning = mixture?.verdict === "potential" && draft.mixture?.verdict === "potential" &&
+        draft.mixture.support === "interaction" && !draft.mixture.conflict && !draft.mixture.unresolved;
+      if (draft.autonomous.limited && !warning && authored.classification !== "Insufficient information") {
         return error("INCOMPLETE", 409);
       }
     }
@@ -173,7 +175,7 @@ async function decide(request: Request, env: Env, requestId: string, reviewer: s
     if (!!proposal !== !!mixture) return error("INVALID_REVIEW",400);
     let joint;
     if (proposal && mixture) {
-      const known = [...references.values(), ...proposal.sources].map(s=>s.url);
+      const known = [...references.values(), ...proposal.sources, ...(draft?.research?.records ?? [])].map(s=>s.url);
       const independent = externalSources.some(s=>independentSource(s.url,known));
       if (!groundedEdits(proposal,mixture.verdict,mixture.narrative) ||
         authored.classification !== baseClass[mixture.verdict] ||

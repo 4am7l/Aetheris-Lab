@@ -1,3 +1,4 @@
+import { substanceReferencesByCas } from "../../src/data/substanceReferences";
 import type { D1Database } from "@cloudflare/workers-types";
 import { z } from "zod";
 import { unknown, publicRequestIdSchema } from "../../src/domain";
@@ -17,6 +18,11 @@ const quotes:Record<string,{price:number;source:string}> = {
   ethanol:{price:12.60/2.5,source:"https://abchemjo.com/store/7076357/"},
   isopropanol:{price:3.50,source:"https://herbline.store/product/march-pure-isopropyl-alcohol-99-9-1000ml/"}
 };
+// Imported retail comparison only. No disposal or emissions rate follows from a quote.
+const illustrative = [
+  { cas:"7732-18-5", formula:"H2O", names:["distilled water","ماء مقطر","الماء المقطر"],
+    packageJod:66, packageLiters:1, source:"https://www.ubuy.com.jo/ar/product/81775GYQ2-distilled-water-1-liter" }
+];
 // Historical Jordanian fees per tonne. Water-equivalent planning scenario only.
 const fees = { organic:296, inorganic:173 };
 function calculate(row:Row, rates:Rate[]):GreenDetail {
@@ -24,13 +30,24 @@ function calculate(row:Row, rates:Rate[]):GreenDetail {
   const reviews = JSON.parse(row.reviews) as Record<string,number>;
   const lines = (["A","B"] as const).map((side):GreenLine=>{
     const {input,measure}=stocks[side];
-    const volume=input.state==="Liquid" && measure ? liters(measure) : null;
-    const line:GreenLine={side,name:input.name,liters:volume,material:null,cost:null,carbon:null};
-    const ref=rates.find(r=>input.cas!==unknown && input.cas ? r.cas===input.cas :
-      [r.nameAr,r.nameEn].some(n=>evidenceKey(n)===evidenceKey(input.name)) && formulaKey(input.formula)===formulaKey(r.formula));
+    const volume=(input.state==="Liquid" || input.state===unknown) && measure ? liters(measure) : null;
+    const line:GreenLine={side,volumeOnly:input.state===unknown,name:input.name,liters:volume,material:null,cost:null,carbon:null};
+    const comparison = illustrative.find(q=>q.cas===input.cas && formulaKey(q.formula)===formulaKey(input.formula) &&
+      q.names.some(n=>evidenceKey(n)===evidenceKey(input.name)));
+    if (comparison && volume!==null && input.state==="Liquid" && input.concentration===unknown &&
+        [unknown,"Pure","Neat","Water"].includes(input.solvent) && reviews[side]!==0) {
+      const rate=comparison.packageJod/comparison.packageLiters;
+      return {...line,rate,source:comparison.source,material:volume*rate,comparison:true};
+    }
+    const named = rates.filter(r => [r.nameAr,r.nameEn,...(substanceReferencesByCas.get(r.cas)?.aliases ?? [])]
+      .some(n=>evidenceKey(n)===evidenceKey(input.name)));
+    const byCas = input.cas!==unknown && !!input.cas;
+    const ref=byCas ? rates.find(r=>r.cas===input.cas) :
+      named.length===1 && formulaKey(input.formula)===formulaKey(named[0].formula) ? named[0] : undefined;
+    if (byCas && named.some(r=>r.cas!==input.cas)) return line;
     if(!ref || formulationMatch(input,ref)==="different" || reviews[side]===0 ||
       (input.formula!==unknown && input.formula && formulaKey(input.formula)!==formulaKey(ref.formula))) return line;
-    const matched=reviews[side]===1 || formulationMatch(input,ref)==="match";
+    const matched=input.state==="Liquid" && (reviews[side]===1 || formulationMatch(input,ref)==="match");
     const key=ref.id.replace(/^reference-/,"");
     const disposal=(organic.has(key)?fees.organic:fees.inorganic)/1000;
     const quote=key==="isopropanol" && !(input.unit.startsWith("%") && Number(input.concentration)===99.9 || Number(input.purity)===99.9) ? undefined : quotes[key];
@@ -59,7 +76,9 @@ export async function greenRows(db:D1Database,base:string,args:(string|null)[]) 
     const detail:GreenDetail=row.estimate ? JSON.parse(row.estimate) : calculate(row,guide.results as Rate[]);
     detail.action=row.action;
     const {liters,cost,material,carbon,partial,date,action}=detail;
-    const summary:GreenRecord={liters,cost,material,carbon,partial,date,action};
+    const fees=detail.lines.flatMap(l=>l.disposal!==undefined && l.liters!==null?[l.disposal*l.liters]:[]);
+    detail.disposalCost=fees.length?fees.reduce((a,b)=>a+b,0):null;
+    const summary:GreenRecord={disposalCost:detail.disposalCost,liters,cost,material,carbon,partial,date,action};
     return {id:row.id,decision:row.decision,detail,summary};
   });
 }
@@ -73,7 +92,7 @@ export async function greenOperation(request:Request, db:D1Database,id:string,ad
   if(request.method==="GET") return json(item.detail);
   const data=await body(request,z.strictObject({action:z.enum(["prevented","reused"]),confirmed:z.literal(true)}));
   if(data instanceof Response) return data;
-  if(admin || !item.decision || item.detail.lines.some(l=>!l.liters)) return error("NOT_ELIGIBLE",409);
+  if(admin || !item.decision || item.detail.lines.some(l=>!l.liters || l.volumeOnly) ) return error("NOT_ELIGIBLE",409);
   if(item.detail.action) return item.detail.action===data.action ? json(item.detail) : error("ALREADY_CONFIRMED",409);
   const result=await db.prepare(`INSERT INTO prevention_confirmations(request_id,decision_id,action,confirmed_at,estimate)
     SELECT w.request_id,v.id,?,?,? FROM public_request_workflow w JOIN public_review_decisions v ON v.request_id=w.request_id AND v.run_id=w.run_id

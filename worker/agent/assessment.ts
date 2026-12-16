@@ -1,3 +1,5 @@
+import { supplement } from "../research";
+import { nativeLimits } from "./tools";
 import { assessMixture } from "../mixture";
 import type { D1Database } from "@cloudflare/workers-types";
 import { publicInputSchema, unknown, type RequestInput } from "../../src/domain";
@@ -100,6 +102,9 @@ export async function processAutonomous(db: D1Database, env: AIConfig, request: 
     return;
   }
   const { report, evidence } = validated;
+  // Supplemental records stay outside model context and cannot certify compatibility.
+  await supplement(publicInputSchema.parse(JSON.parse(original.input_json)), report, evidence,
+    nativeLimits.external - loaded.data.requests, loaded.data.deadline);
   // A rejected claim writes no draft. All dependent writes share the same D1 transaction.
   await db.batch([
     db.prepare(`INSERT INTO public_assessment_drafts(run_id,report_json,created_at)

@@ -59,7 +59,22 @@ export const assessmentSchema = z.strictObject({
 });
 export type AgentAssessment = z.infer<typeof assessmentSchema>;
 
+export interface ResearchRecord {
+  url: string;
+  title: string;
+  excerpt: string;
+  retrievedAt: string;
+  side?: SolutionSide;
+  scope: "lead" | "substance" | "pair";
+  source?: "Europe PMC" | "Crossref";
+  observation?: "reaction-observed" | "reaction-not-observed";
+}
+
 export interface PreliminaryReport {
+  research?: {
+    records: ResearchRecord[];
+    attempts: {url:string;status:"retrieved"|"unverified"|"unavailable"}[];
+  };
   mixture?: Proposal;
   autonomous?: { limited: boolean; limitations: string[] };
   identities: Identity[];

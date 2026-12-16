@@ -146,5 +146,9 @@ export function prepareScientificSections(request: AdminRequestDetail): Scientif
       referenceIds: [...new Set([...(previous?.referenceIds ?? []), ...referenceIds])].filter((id) => references.has(id)),
     });
   }
-  return [...grouped.values()];
+  return [...grouped.values()].map(section => {
+    const bounded = (text: string) => text.length <= 1200 ? text :
+      text.split("\n").reduce((out, line) => out.length + line.length + 1 <= 1200 ? [out,line].filter(Boolean).join("\n") : out, "");
+    return { ...section, en: bounded(section.en), ar: bounded(section.ar), referenceIds: section.referenceIds.slice(0,20) };
+  });
 }

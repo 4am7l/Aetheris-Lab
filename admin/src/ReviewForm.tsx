@@ -12,6 +12,7 @@ import type { ScientificSectionInput } from "../../src/scientificReport";
 import { ScientificSectionEditor } from "./ScientificSectionEditor";
 import { ReviewerSources } from "./ReviewerSources";
 import { WasteAssessmentEditor } from "./WasteAssessmentEditor";
+import { prepareScientificSections } from "./scientificText";
 import { prepareWasteReview } from "./wasteText";
 import { useAdminText as useText } from "./text";
 import { useLanguage } from "../../src/text";
@@ -21,6 +22,31 @@ import { reviewFailure } from "./api";
 import { Notice } from "../../src/ui";
 
 type Draft = Record<"conditions" | "hazards" | "incompatibilities" | "storage" | "container" | "limitations", string>;
+function prepareReport(request: AdminRequestDetail) {
+  const proposal = request.report?.mixture;
+  if (!proposal) return { selected: [], sections: [], fields: undefined };
+  const sections = prepareScientificSections(request);
+  const sources = new Set(proposal.sources.map(s => s.url));
+  const ranked = [...request.evidence].sort((a,b) => Number(sources.has(b.url)) - Number(sources.has(a.url)));
+  const selected = new Map<string, typeof ranked[number]>();
+  for (const item of ranked) {
+    const key = JSON.stringify([item.solution, item.url, item.kind, item.excerpt]);
+    if (!selected.has(key)) selected.set(key,item);
+    if (selected.size === 20) break;
+  }
+  const rows = [...selected.values()];
+  const lines = (kind: "hazard" | "incompatibility") => rows.filter(e=>e.kind===kind)
+    .slice(0,6).map(e=>e.solution+" · "+e.excerpt.replace(/\s+/g," ").trim()).join("\n");
+  const fields: Draft = {
+    conditions: request.input.conditions.trim().length <= 2500 ? request.input.conditions.trim() : "",
+    hazards: lines("hazard"), incompatibilities: lines("incompatibility"),
+    storage: proposal.narrative.action.en + "\n" + proposal.narrative.action.ar,
+    container: "Container compatibility is unverified. Review material specifications.\nلم يُتحقق من توافق العبوة. راجع مواصفات مادتها.",
+    limitations: "",
+  };
+  return { selected: rows.map(e=>e.id), sections, fields };
+}
+
 const fieldLabels = {
   conditions: "documentedConditions",
   hazards: "hazards",
@@ -42,18 +68,19 @@ export function ReviewForm({ request, busy, onSubmit, failure }: {
     (request.run.status !== "completed" || !request.report?.autonomous);
   const [decision, setDecision] = useState<ReviewDecision>(incomplete ? "Needs More Information" : "Approved");
   const [notes, setNotes] = useState("");
-  const [fields, setFields] = useState<Draft>({
+  const proposal=request.report?.mixture;
+  const [initial] = useState(() => prepareReport(request));
+  const [fields, setFields] = useState<Draft>(initial.fields ?? {
     conditions: "", hazards: "", incompatibilities: "", storage: "", container: "", limitations: "",
   });
-  const proposal=request.report?.mixture;
   const [choice,setChoice]=useState<Verdict>(proposal?.verdict??"insufficient");
   const [narrative,setNarrative]=useState(proposal?.narrative);
   const [confirmed,setConfirmed]=useState(false);
   const [legacy, setClassification] = useState<PublicResult["classification"]>("Insufficient information");
   const classification=proposal?baseClass[choice]:legacy;
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selected, setSelected] = useState<string[]>(initial.selected);
   const [externalSources, setExternalSources] = useState<{ title: string; url: string }[]>([]);
-  const [scientificSections, setScientificSections] = useState<ScientificSectionInput[]>([]);
+  const [scientificSections, setScientificSections] = useState<ScientificSectionInput[]>(initial.sections);
   const [wasteAssessment, setWasteAssessment] = useState(() => needsWasteReview(request.input, request.report)
     ? prepareWasteReview(request) : undefined);
   const [attestation, setAttestation] = useState(false);
@@ -61,7 +88,7 @@ export function ReviewForm({ request, busy, onSubmit, failure }: {
   const approval = decision === "Approved";
 
   const independent=!!proposal && externalSources.some(s=>independentSource(s.url,
-    [...request.evidence,...proposal.sources].map(e=>e.url)));
+    [...request.evidence,...proposal.sources,...(request.report?.research?.records??[])].map(e=>e.url)));
   const supported=(v:Verdict)=>!!proposal && allowed(proposal,!!request.report?.autonomous?.limited,v,independent);
   function validate() {
     const items = (value: string) => value.split("\n").map((line) => line.trim()).filter(Boolean);

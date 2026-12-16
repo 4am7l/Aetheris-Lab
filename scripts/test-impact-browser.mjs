@@ -1,4 +1,4 @@
-/* global fetch, document, getComputedStyle, innerWidth, localStorage */
+/* global window, fetch, document, getComputedStyle, innerWidth, localStorage */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -246,6 +246,7 @@ async function checkPublicFields(page, originals) {
 async function checkTouch(browser) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   try {
+    await context.route("**/*", route => new URL(route.request().url()).origin === ui ? route.continue() : route.abort());
     const phone = await context.newPage();
     await phone.goto(ui);
     await phone.locator(".mobile-toggle").tap();
@@ -255,11 +256,13 @@ async function checkTouch(browser) {
     await phone.getByRole("button", { name: "Enter manually", exact: true }).first().tap();
     const solvent = phone.getByRole("dialog").getByRole("combobox", { name: "Solvent", exact: true });
     await arrowFree(phone);
+    // Close the native mobile picker before disposing the Chromium context.
     await solvent.tap();
+    await phone.keyboard.press("Escape");
     await solvent.selectOption("Water");
     assert.equal(await solvent.inputValue(), "Water");
   } finally {
-    await context.close();
+    if (browser.isConnected()) await context.close();
   }
 }
 
@@ -272,6 +275,7 @@ async function main() {
     return origin === ui ? route.continue() : route.abort();
   });
   await context.addInitScript(({ receipt, manager }) => {
+    if (window.location.origin === "null") return;
     localStorage.setItem("aetheris.receipt.v1." + receipt.id, JSON.stringify(receipt));
     localStorage.setItem("aetheris.impact.membership", manager);
   }, { receipt, manager });
@@ -326,13 +330,18 @@ async function main() {
     await page.getByRole("button", { name: "تفعيل الوضع الفاتح", exact: true }).click();
     await page.getByText("English", { exact:true }).click();
 
+    async function openReport(name) {
+      const toggle = page.getByRole("button", {name, exact:true});
+      await toggle.waitFor();
+      if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
+    }
     await page.goto(ui + "/requests/" + receipt.id + "/receipt");
-    await page.getByRole("heading",{ name:"Assessment impact", exact:true }).waitFor();
+    await openReport("Reviewed statistics and impact PDF");
     await page.getByRole("heading", { name: "Fixed reference estimates", exact: true }).waitFor();
     await page.getByText("1.50 كغم/لتر", { exact: true }).waitFor();
     await page.getByText(/0\.1 L · 4\.500 JOD · 0\.15 kg CO₂e/).waitFor();
     await page.getByText("العربية", { exact:true }).click();
-    await page.getByRole("heading",{ name:"أثر التقييم", exact:true }).waitFor();
+    await openReport("الإحصاءات المراجعة وتقرير الأثر PDF");
     await page.getByRole("heading", { name: "تقديرات الدليل الثابت", exact: true }).waitFor();
     assert.equal(await page.locator("html").getAttribute("dir"), "rtl");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "Arabic receipt overflow");
@@ -341,7 +350,7 @@ async function main() {
     await (await ar).saveAs(path.join(output,"operation-ar.pdf"));
     await page.locator(".impact-panel").first().screenshot({ path: path.join(output,"receipt-ar-mobile.png") });
     await page.getByText("English", { exact:true }).click();
-    await page.getByRole("heading",{ name:"Assessment impact", exact:true }).waitFor();
+    await openReport("Reviewed statistics and impact PDF");
     assert.equal(await page.locator("html").getAttribute("dir"), "ltr");
     const en = page.waitForEvent("download");
     await page.getByRole("button",{ name:"Download impact PDF", exact:true }).click();
@@ -374,7 +383,7 @@ async function main() {
     }
     await checkTouch(browser);
     await page.setViewportSize({ width: 320, height: 760 });
-    for (const route of ["/requests", "/about", "/library/ethanol"]) {
+    for (const route of ["/requests", "/about", "/library/reference-ethanol"]) {
       await page.goto(ui + route);
       await page.locator("main .page h1").first().waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, route + " overflows at 320 px");
