@@ -287,3 +287,5 @@ export default {
     await Promise.all([processNextRequest(env), deleteQueuedImages(env.DB, env.IMAGES)]);
   },
 };
+
+// Deployment refresh: 2026-12-16.
