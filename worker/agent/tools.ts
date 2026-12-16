@@ -2,7 +2,7 @@ import { z } from "zod";
 import { unknown, type RequestInput } from "../../src/domain";
 import type { Evidence } from "../../src/review";
 import {
-  compoundCas, directNiosh, identityOf, nioshDeposits, pubchemSafety, retrieve, SourceFailure,
+  cameoDeposits, compoundCas, directNiosh, identityOf, nioshDeposits, pubchemSafety, retrieve, SourceFailure,
   type Citation, type Compound,
 } from "../sources";
 import { AgentError, executeStep, type AgentStep } from "./plan";
@@ -48,7 +48,7 @@ export const evidence = z.strictObject({
   id: z.uuid(), source: z.enum(["PubChem", "NIOSH"]), kind: z.enum(["identity", "hazard", "incompatibility"]),
   solution: z.enum(["A", "B"]), retrievedAt: z.iso.datetime(), title: z.string().min(1).max(700),
   excerpt: z.string().min(1).max(900),
-  url: z.string().regex(/^https:\/\/(?:pubchem\.ncbi\.nlm\.nih\.gov\/compound\/\d+(?:#[\w%.-]+)?|www\.cdc\.gov\/niosh\/npg\/npgd\d{4}\.html)$/),
+  url: z.string().regex(/^https:\/\/(?:pubchem\.ncbi\.nlm\.nih\.gov\/compound\/\d+(?:#[\w%.-]+)?|www\.cdc\.gov\/niosh\/npg\/npgd\d{4}\.html|cameochemicals\.noaa\.gov\/chemical\/\d+\/?)$/),
 });
 const citations = z.strictObject({
   count: z.int().nonnegative(), hazards: z.int().nonnegative(), incompatibilities: z.int().nonnegative(),
@@ -141,7 +141,21 @@ async function collect(ctx: Context) {
   const { session, target, read, receipt } = ctx;
   const match = target !== "request" && session.matches.get(target);
   if (!match) throw new AgentError("INVALID_PLAN");
-  if (receipt.name === "pubchemSafety") return record(ctx, await pubchemSafety(match.record, read));
+  if (receipt.name === "pubchemSafety") {
+    const primary = await pubchemSafety(match.record, read);
+    // Supplement the existing safety tool without changing persisted tool names.
+    // The same bounded reader accounts for all upstream requests.
+    let supplemental: Citation[] = [];
+    if (session.requests < session.budget.external) {
+      try {
+        supplemental = await cameoDeposits(match.record.CID, read);
+      } catch (error) {
+        if (!(error instanceof SourceFailure)) throw error;
+        // A missing supplemental source must not erase the primary evidence.
+      }
+    }
+    return record(ctx, [...primary, ...supplemental]);
+  }
   if (receipt.name === "nioshViaPubchem") return record(ctx, await nioshDeposits(match.record, read));
   if (match.cas === unknown) {
     if (!session.permissions.has("pubchem")) throw new AgentError("UNAUTHORIZED");
@@ -175,7 +189,7 @@ export const registry = {
     z.strictObject({ status: z.enum(["calculated", "unsupported", "needs-information"]), model: z.string().nullable() }), local),
   pubchemIdentity: tool("Resolve identifiers and molecular properties", "Unique corroborated records only",
     "PubChem", "pubchem", identity, resolve, 16_000, 128 * 1024),
-  pubchemSafety: tool("Retrieve PubChem hazard records", "Substance only", "PubChem", "pubchem", citations, collect),
+  pubchemSafety: tool("Retrieve PubChem hazard records", "Substance only; includes attributed CAMEO records when available", "PubChem", "pubchem", citations, collect, 16_000, 4 * 1024 * 1024),
   niosh: tool("Check CDC occupational exposure evidence", "Exact CAS only", "CDC NIOSH", "cdc", citations, collect),
   nioshViaPubchem: tool("Check deposited NIOSH evidence after CDC failure", "PubChem transport only",
     "PubChem / NIOSH", "pubchem", citations, collect, 8000, 4 * 1024 * 1024),
