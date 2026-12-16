@@ -1,3 +1,4 @@
+import { assessMixture } from "./mixture";
 import type { D1Database } from "@cloudflare/workers-types";
 import { publicInputSchema } from "../src/domain";
 import type { AgentStatus, Evidence, PreliminaryReport } from "../src/review";
@@ -118,6 +119,7 @@ export async function processNextRequest(env: AgentEnv) {
       calculation,
     };
     if (!input.conditions.trim() && !input.calculation) report.gaps.push({ code: "conditions" });
+    report.mixture = assessMixture(input, report, evidence);
     const context = scientificContext(input, report, evidence);
     report.wasteAssessment = assembleWasteDraft(context.data.waste);
     if (provider?.name !== "openai") {

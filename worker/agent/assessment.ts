@@ -1,3 +1,4 @@
+import { assessMixture } from "../mixture";
 import type { D1Database } from "@cloudflare/workers-types";
 import { publicInputSchema, unknown, type RequestInput } from "../../src/domain";
 import type { Evidence, PreliminaryReport } from "../../src/review";
@@ -67,6 +68,7 @@ export function validateAssessment(input: RequestInput, data: Snapshot) {
   if (!input.conditions.trim() && !input.calculation) report.gaps.push({ code: "conditions" });
   report.autonomous = { limitations: state.limitations,
     limited: Boolean(report.gaps.length || state.limitations.length || (input.calculation && calculation.status !== "calculated")) };
+  report.mixture = assessMixture(input, report, evidence);
   const context = scientificContext(input, report, evidence);
   report.wasteAssessment = assembleWasteDraft(context.data.waste);
   report.scientificReport = assembleScientificReport(context, context.candidates.map(c => c.code), "evidence-review");

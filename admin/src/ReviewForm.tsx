@@ -1,3 +1,4 @@
+import { allowed, groundedEdits, baseClass, independentSource, keys, labels, mixtureFields, verdict, type Verdict } from "../../src/mixture";
 import Button from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
 import FormControlLabel from "@mui/material/FormControlLabel";
@@ -44,7 +45,12 @@ export function ReviewForm({ request, busy, onSubmit, failure }: {
   const [fields, setFields] = useState<Draft>({
     conditions: "", hazards: "", incompatibilities: "", storage: "", container: "", limitations: "",
   });
-  const [classification, setClassification] = useState<PublicResult["classification"]>("Insufficient information");
+  const proposal=request.report?.mixture;
+  const [choice,setChoice]=useState<Verdict>(proposal?.verdict??"insufficient");
+  const [narrative,setNarrative]=useState(proposal?.narrative);
+  const [confirmed,setConfirmed]=useState(false);
+  const [legacy, setClassification] = useState<PublicResult["classification"]>("Insufficient information");
+  const classification=proposal?baseClass[choice]:legacy;
   const [selected, setSelected] = useState<string[]>([]);
   const [externalSources, setExternalSources] = useState<{ title: string; url: string }[]>([]);
   const [scientificSections, setScientificSections] = useState<ScientificSectionInput[]>([]);
@@ -54,6 +60,9 @@ export function ReviewForm({ request, busy, onSubmit, failure }: {
   const [attempted, setAttempted] = useState(false);
   const approval = decision === "Approved";
 
+  const independent=!!proposal && externalSources.some(s=>independentSource(s.url,
+    [...request.evidence,...proposal.sources].map(e=>e.url)));
+  const supported=(v:Verdict)=>!!proposal && allowed(proposal,!!request.report?.autonomous?.limited,v,independent);
   function validate() {
     const items = (value: string) => value.split("\n").map((line) => line.trim()).filter(Boolean);
     const base = { runId: request.run?.id, decision, notes };
@@ -61,6 +70,7 @@ export function ReviewForm({ request, busy, onSubmit, failure }: {
       ...base,
       result: {
         ...fields, classification,
+        ...(proposal?{mixture:{verdict:choice,narrative,confirmed}}:{}),
         hazards: items(fields.hazards),
         incompatibilities: items(fields.incompatibilities),
         limitations: items(fields.limitations),
@@ -72,6 +82,9 @@ export function ReviewForm({ request, busy, onSubmit, failure }: {
     const needsMixtureSource = approval && classification === "Compatible under documented conditions" && !externalSources.length;
     const errors = new Set<AdminTextKey>();
     if (approval && !selected.length && !externalSources.length) errors.add("publicationSource");
+    if (approval && proposal && !supported(choice)) errors.add("mixtureSourceRequired");
+    if (approval && proposal && narrative && !groundedEdits(proposal,choice,narrative)) errors.add("checkText");
+    if (approval && proposal && !confirmed) errors.add("verifyReport");
     if (needsMixtureSource) errors.add("mixtureSourceRequired");
     if (approval && wasteAssessment && !supportedWasteSelection(wasteAssessment.classifications,
       wasteAssessment.referenceIds, request.report?.wasteAssessment) && !wasteAssessment.mixtureSources.length) {
@@ -125,13 +138,32 @@ export function ReviewForm({ request, busy, onSubmit, failure }: {
           {approval && (
             <>
               <p className="muted">{t("publicationText")}</p>
-              <TextField select fullWidth label={t("resultClassification")} value={classification}
+              {proposal && narrative ? <>
+                <TextField select fullWidth label={t("resultClassification")} value={choice}
+                  onChange={e=>{setChoice(e.target.value as Verdict);setConfirmed(false);}}>
+                  {verdict.options.map(v=><MenuItem key={v} disabled={!supported(v)} value={v}>{labels[v][lang==="ar"?1:0]}</MenuItem>)}
+                </TextField>
+                <p>{lang==="ar"?"يجب توثيق أي استنتاج أقوى بمصدر مستقل يخص التركيبتين في قسم المراجع أدناه.":"For a stronger claim, add an independent formulation-specific reference below. Review both language versions."}</p>
+                {!groundedEdits(proposal,choice,narrative) && <Notice kind="error">{lang==="ar"?
+                  "عدّل النتيجة باللغتين لتطابق التصنيف. استخدم وصفًا نوعيًا دون أرقام جديدة.":"Update both outcomes to match the decision. Keep edited statements qualitative without adding numbers."}</Notice>}
+                <div className="mixture-edit">{keys.map(key=><div key={key}>
+                  {(["en","ar"] as const).map(l=><label key={l}>{mixtureFields[key][lang==="ar"?1:0]} · {l==="ar"?"العربية":"English"}
+                    <textarea required rows={3} maxLength={1500} dir={l==="ar"?"rtl":"ltr"} lang={l}
+                      value={narrative[key][l]} onChange={event=>{
+                        setNarrative({...narrative,[key]:{...narrative[key],[l]:event.target.value}});
+                        setConfirmed(false);
+                      }}/>
+                  </label>)}
+                </div>)}</div>
+                <FormControlLabel control={<Checkbox checked={confirmed} onChange={(_,v)=>setConfirmed(v)}/>}
+                  label={lang==="ar"?"راجعت نتيجة الدمج باللغتين وتحققت من انطباق الأدلة على المادتين والظروف المحددة.":"I verified the joint assessment in both languages against the cited evidence and submitted conditions."}/>
+              </> : <TextField select fullWidth label={t("resultClassification")} value={classification}
                 onChange={(event) => setClassification(event.target.value as PublicResult["classification"])}>
                 {finalResultSchema.shape.classification.options.filter(option =>
                   !request.report?.autonomous?.limited || option === "Insufficient information").map((option) => (
                   <MenuItem key={option} value={option}>{t(resultLabel[option])}</MenuItem>
                 ))}
-              </TextField>
+              </TextField>}
               {Object.entries(fields).map(([name, value]) => {
                 const key = name as keyof Draft;
                 const list = key === "hazards" || key === "incompatibilities" || key === "limitations";
@@ -148,15 +180,15 @@ export function ReviewForm({ request, busy, onSubmit, failure }: {
                   <legend>{t("evidenceSelection")}</legend>
                   {request.evidence.map((item) => (
                     <FormControlLabel key={item.id} label={<bdi>{item.solution} · {item.title}</bdi>}
-                      control={<Checkbox disabled={selected.length >= 20 && !selected.includes(item.id)} checked={selected.includes(item.id)} onChange={(_, checked) =>
-                        setSelected((current) => checked ? [...current, item.id] : current.filter((id) => id !== item.id))
+                      control={<Checkbox disabled={selected.length >= 20 && !selected.includes(item.id)} checked={selected.includes(item.id)} onChange={(_, checked) => {setConfirmed(false);
+                        setSelected((current) => checked ? [...current, item.id] : current.filter((id) => id !== item.id));}
                       } />} />
                   ))}
                 </fieldset>
               )}
               {classification === "Compatible under documented conditions" &&
                 <Notice kind="warning">{t("mixtureSourceRequired")}</Notice>}
-              <ReviewerSources sources={externalSources} onChange={setExternalSources} />
+              <ReviewerSources sources={externalSources} onChange={value=>{setExternalSources(value);setConfirmed(false);}} />
               <ScientificSectionEditor request={request} sections={scientificSections} onChange={setScientificSections} />
               {wasteAssessment && <WasteAssessmentEditor request={request} value={wasteAssessment} onChange={setWasteAssessment} />}
               <FormControlLabel label={t("reviewAttestation")}

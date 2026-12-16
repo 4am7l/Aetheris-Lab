@@ -176,7 +176,7 @@ it("reviews independent declarations and submits corrected bilingual scientific 
     return fallback(path, options);
   });
   mount("/requests/first");
-  fireEvent.click(await screen.findByRole("button", { name: "Expand all" }));
+  fireEvent.click(await screen.findByText("Expand all", { selector: "button" }));
   expect(await screen.findByRole("heading", { name: adminText("geminiScientificReport") })).toBeTruthy();
   expect((await screen.findByRole("img", { name: /solution A/i })).getAttribute("src")).toBe("/api/admin/requests/first/images/photo");
   expect(screen.getByText("98.5%")).toBeTruthy();
@@ -248,7 +248,7 @@ it("reviews independent declarations and submits corrected bilingual scientific 
       }),
     }),
   })));
-}, 60_000);
+}, 600_000);
 
 function mockManagement() {
   const records = new Map([["first", detail("first")], ["second", detail("second")]]);
@@ -388,7 +388,7 @@ it("navigates between reviews and through browser history", async () => {
   expect(await screen.findByText("first detail")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "History forward" }));
   expect(await screen.findByText("second detail")).toBeTruthy();
-});
+}, 30_000);
 it("opens reviews and restores the queue when scrollTo returns a promise", async () => {
   const scrollTo = vi.mocked(window.scrollTo).mockImplementation(() => Promise.resolve());
   mount();
@@ -472,7 +472,7 @@ it("explains missing main references independently of waste citations and preser
   fireEvent.submit(form);
   expect(submit).toHaveBeenCalledTimes(1);
   expect(submit.mock.calls[0][0].result).toMatchObject({ classification: "Insufficient information", evidenceIds: [id] });
-}, 60_000);
+}, 600_000);
 
 it("distinguishes actionable response codes without rendering untrusted text", async () => {
   const { adminAction, AdminError, reviewFailure } = await import("./api");

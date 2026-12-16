@@ -56,7 +56,9 @@ export default function Receipt() {
       <Link className="text-link" to="/requests">
         {t("back")} · {t("requests")}
       </Link>
-      <PageHeading title={t("receipt")} description={t("receiptIntro")} />
+      {saved && !tracking.isError && tracking.data?.status==="Approved" ?
+        <ApprovedResultPanel result={tracking.data.result}/> :
+        <PageHeading title={t("receipt")} description={t("receiptIntro")} />}
       {!saved ? (
         <Notice kind="error">
           {t(
@@ -139,12 +141,7 @@ export default function Receipt() {
           )}
         </>
       )}
-      {saved && !tracking.isError && tracking.data?.status === "Approved" ? (
-        <>
-          <ApprovedResultPanel result={tracking.data.result} />
-
-        </>
-      ) : (
+      {!(saved && !tracking.isError && tracking.data?.status==="Approved") && (
         <div className="result-locked">
           <Icon name="lock" />
           <h2>{t("noVerdict")}</h2>
@@ -152,7 +149,7 @@ export default function Receipt() {
             : receipt?.status === "Needs More Information" ? "receiptNeedsMore" : "reviewText")}</p>
         </div>
       )}
-      {saved && !tracking.isError && tracking.data && <ReceiptImpact id={tracking.data.id} approved={tracking.data.status==="Approved"}/>}
+      {saved && !tracking.isError && tracking.data && <ReceiptImpact mixture={tracking.data.status==="Approved"?tracking.data.result.mixture:undefined} id={tracking.data.id} approved={tracking.data.status==="Approved"}/>}
     </div></Assessment>
   );
 }

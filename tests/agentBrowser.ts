@@ -33,9 +33,11 @@ export async function inspectInBrowser(env: Env, receipt: CreatedReceipt, sessio
     const page = await context.newPage();
     page.setDefaultTimeout(12_000);
     await page.goto(origin + "/requests/" + receipt.id);
+    await page.getByRole("heading",{name:"Mixture Assessment Result"}).waitFor();
+    await page.getByRole("button",{name:"Expand all"}).first().click();
     const panel = page.locator(".agent-activity");
     await panel.getByText("Current plan", { exact: true }).waitFor();
-    await panel.getByText("Recent events").click();
+    await panel.getByText("Recent events").waitFor();
     await panel.getByText(/human review required/).waitFor();
     expect(await panel.locator("a").count()).toBeGreaterThan(0);
     await page.getByText("العربية", { exact: true }).click();
@@ -43,7 +45,20 @@ export async function inspectInBrowser(env: Env, receipt: CreatedReceipt, sessio
     expect(await page.locator("html").getAttribute("dir")).toBe("rtl");
     await page.addInitScript(r => localStorage.setItem("aetheris.receipt.v1." + r.id, JSON.stringify(r)), receipt);
     await page.goto(site + "/requests/" + receipt.id + "/receipt");
-    await page.locator(".approved-result").getByText("Mixture evidence required").waitFor();
+    const result=page.locator(".approved-result");
+    await result.getByRole("heading",{name:"Mixture Assessment Result"}).waitFor();
+    await result.getByRole("button",{name:"Expand all"}).click();
+    await result.getByText("Mixture evidence required").waitFor();
+    await result.getByRole("button",{name:"Collapse all"}).click();
+    await page.getByText("العربية",{exact:true}).click();
+    await result.getByText("نتيجة دمج المحلولين").waitFor();
+    await page.setViewportSize({width:390,height:900});
+    await page.waitForTimeout(350);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await page.emulateMedia({media:"print"});
+    expect(await result.getByText("Mixture evidence required").isVisible()).toBe(true);
+    const pdf=await page.pdf();
+    expect(pdf.subarray(0,4).toString()).toBe("%PDF");
     expect(await page.locator(".agent-activity").count()).toBe(0);
   } finally { await browser.close(); }
 }

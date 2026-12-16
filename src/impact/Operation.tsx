@@ -1,3 +1,4 @@
+import type { Mixture } from "../mixture";
 import { Fold } from "../components/Assessment";
 import { GreenSummary } from "./GreenSummary";
 import { useState } from "react";
@@ -13,7 +14,7 @@ import { numberLabel } from "./labels";
 import { ImpactMethod, ImpactValues, MetricCards } from "./Statistics";
 import "./impact.css";
 
-function AssessmentImpactSection({ id, api, scope }: { id: string; api: LabApi; scope: "receipt" | "platform" }) {
+function AssessmentImpactSection({ id, api, scope, mixture }: { mixture?:Mixture; id: string; api: LabApi; scope: "receipt" | "platform" }) {
   const lang = useLanguage();
   const t = (en: string, ar: string) => words(lang, en, ar);
   const [exportError, setExportError] = useState<unknown>();
@@ -38,20 +39,20 @@ function AssessmentImpactSection({ id, api, scope }: { id: string; api: LabApi; 
       <div className="button-row">
         <Button variant="outlined" onClick={() => {
           setExportError(undefined);
-          void import("./reports").then(({ operationPdf }) => operationPdf(id, data, lang)).catch(setExportError);
+          void import("./reports").then(({ operationPdf }) => operationPdf(id, data, lang, mixture)).catch(setExportError);
         }}>{t("Download impact PDF", "تنزيل تقرير الأثر PDF")}</Button>
       </div>
     </>}
   </Fold></section>;
 }
 
-export function ReceiptImpact({ id, approved }: { id: string; approved:boolean }) {
+export function ReceiptImpact({ id, approved, mixture }: { mixture?:Mixture; id: string; approved:boolean }) {
   const token = getTrackingToken(id);
   if(!token) return null;
   const api=labApi("/api/impact",{token});
-  return <><GreenSummary key={id+String(approved)} id={id} api={api} owner/>{approved&&<AssessmentImpactSection id={id} api={api} scope="receipt" />}</>;
+  return <><GreenSummary key={id+String(approved)} id={id} api={api} owner/>{approved&&<AssessmentImpactSection mixture={mixture} id={id} api={api} scope="receipt" />}</>;
 }
 
-export function ReviewImpact({ id, api, approved }: { id: string; api: LabApi; approved:boolean }) {
-  return <><GreenSummary id={id} api={api}/>{approved&&<AssessmentImpactSection id={id} api={api} scope="platform" />}</>;
+export function ReviewImpact({ id, api, approved, mixture }: { mixture?:Mixture; id: string; api: LabApi; approved:boolean }) {
+  return <><GreenSummary id={id} api={api}/>{approved&&<AssessmentImpactSection mixture={mixture} id={id} api={api} scope="platform" />}</>;
 }

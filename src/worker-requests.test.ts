@@ -801,6 +801,7 @@ describe("assessment and reviewer workflow", () => {
       const review = {
         runId: detail.run.id, decision: "Approved", notes: approvalNotes,
         result: {
+          mixture: { verdict:"insufficient", narrative:detail.report.mixture.narrative, confirmed:true },
           classification: "Insufficient information", conditions: "Documented dilution conditions",
           hazards: [], incompatibilities: [], storage: "Not assessed", container: "Not assessed",
           limitations: ["Compatibility requires separate evidence"], evidenceIds: [],
@@ -929,7 +930,7 @@ describe("assessment and reviewer workflow", () => {
     const mixtureSource = { title: "Reviewer test fixture for the exact formulation", url: "https://example.org/formulation-study" };
     const waste = { ...reviewedWaste, referenceIds, classifications: ["Aqueous waste", "Inorganic waste"],
       justification: { en: "Reviewer verified the reported composition and edited this section.", ar: "تحقق المراجع من التركيبة وحرّر هذا القسم." } };
-    const result = { classification: "Insufficient information", conditions: "Documented conditions", hazards: [],
+    const result = { mixture:{verdict:"insufficient",narrative:detail.report.mixture.narrative,confirmed:true}, classification: "Insufficient information", conditions: "Documented conditions", hazards: [],
       incompatibilities: [], storage: "Not assessed", container: "Not assessed", limitations: ["Mixture scope"],
       evidenceIds: [detail.evidence[0].id], externalSources: [], attestation: true };
     const decide = (wasteAssessment?: unknown) => adminCall(path + "/decision", {
@@ -969,6 +970,7 @@ describe("assessment and reviewer workflow", () => {
     expect(generated.input).toEqual(original);
     const legacyReport = { ...generated.report };
     delete legacyReport.wasteAssessment;
+    delete legacyReport.mixture;
     db.prepare("UPDATE public_assessment_drafts SET report_json = ? WHERE run_id = ?")
       .run(JSON.stringify(legacyReport), generated.run.id);
     expect((await (await adminCall(path)).json()).report).toEqual(legacyReport);
@@ -1245,6 +1247,7 @@ describe("assessment and reviewer workflow", () => {
     const review = {
       runId: privateDetail.run.id, decision: "Approved", notes: approvalNotes,
       result: {
+        mixture:{verdict:"insufficient",narrative:privateDetail.report.mixture.narrative,confirmed:true},
         classification: "Insufficient information", conditions: "Documented sample specifications",
         hazards: [], incompatibilities: [], storage: "Not assessed", container: "Not assessed",
         limitations: ["No formulation-specific evidence"], evidenceIds: [privateDetail.evidence[0].id],

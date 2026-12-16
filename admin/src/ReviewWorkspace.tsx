@@ -284,7 +284,7 @@ function RequestReview({ id, csrfToken }: { id: string; csrfToken: string }) {
           <>
 
             <Suspense fallback={<p role="status">{t("loading")}</p>}>
-              <ReviewImpact approved={!!request.approvedResult} id={id} api={labApi("/api/admin/impact", { csrf: csrfToken })} />
+              <ReviewImpact mixture={request.approvedResult?.mixture} approved={!!request.approvedResult} id={id} api={labApi("/api/admin/impact", { csrf: csrfToken })} />
             </Suspense>
           </>
           <section className="panel admin-section">

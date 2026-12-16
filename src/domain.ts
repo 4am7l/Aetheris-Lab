@@ -1,3 +1,4 @@
+import { mixtureResult } from "./mixture";
 import { z } from "zod";
 import { reviewedScienceSchema } from "./scientificReport";
 import { reviewedWasteAssessmentSchema } from "./wasteAssessment";
@@ -264,6 +265,7 @@ export const finalResultSchema = z.object({
   storage: z.string(),
   container: z.string(),
   limitations: z.array(z.string()).min(1),
+  mixture: mixtureResult.optional(),
   scientificReport: reviewedScienceSchema.optional(),
   wasteAssessment: reviewedWasteAssessmentSchema.optional(),
   sources: z

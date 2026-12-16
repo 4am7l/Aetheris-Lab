@@ -1,0 +1,115 @@
+import type { RequestInput } from "../src/domain";
+import type { Evidence, PreliminaryReport } from "../src/review";
+import type { Proposal } from "../src/mixture";
+import { isSaltBalance } from "../src/calculation";
+
+const both = (en:string, ar:string) => ({en,ar});
+const source = ({title,url}:{title:string;url:string}) => ({title,url});
+const missingNames = {
+  concentration:["concentration","التركيز"], solvent:["solvent","المذيب"], quantity:["quantity","الكمية"],
+  state:["physical state","الحالة الفيزيائية"],temperature:["temperature","درجة الحرارة"],
+} as const;
+// Bounded secondary lookup in the NIOSH Pocket Guide. Each entry specifies a
+// substance and the class of the OTHER verified substance, not an outcome model.
+const guide = [
+  {cid:313, cas:"7647-01-0", partner:14798, title:"NIOSH · Hydrogen chloride · Hydroxides", page:"0332"},
+  {cid:14798, cas:"1310-73-2", partner:313, title:"NIOSH · Sodium hydroxide · Acids", page:"0565"},
+];
+export function assessMixture(input:RequestInput, report:PreliminaryReport, evidence:Evidence[]):Proposal {
+  const identities:Proposal["identities"]=[];
+  const missing:Array<ReturnType<typeof both>>=[];
+  const sources:Proposal["sources"]=[];
+  let conflict=false;
+  let context=false;
+  for (const side of ["A","B"] as const) {
+    const submitted=side==="A"?input.a:input.b;
+    const identity=report.identities.find(i=>i.solution===side);
+    const record=identity?.state==="matched" && identity.records.length===1 ? identity.records[0] : undefined;
+    const citation=evidence.find(e=>e.solution===side && e.kind==="identity" && e.source==="PubChem" &&
+      e.url==="https://pubchem.ncbi.nlm.nih.gov/compound/"+record?.cid);
+    const expected=guide.find(g=>g.cid===record?.cid);
+    if (!record || !citation || report.gaps.some(g=>g.solution===side && g.code==="identifierUnverified") ||
+      (expected && submitted.cas!=="Unknown" && submitted.cas!==expected.cas)) {
+      missing.push(both(side+" · verified identity and identifiers",side+" · تأكيد الهوية والمعرّفات"));
+    } else {
+      identities.push({side,name:record.name,formula:record.formula,cid:record.cid});
+      sources.push(source(citation));
+    }
+    for (const key of Object.keys(missingNames) as (keyof typeof missingNames)[]) {
+      if (!submitted[key] || submitted[key]==="Unknown" || (key==="quantity" && submitted.quantityUnit==="Unknown") ||
+          (key==="concentration" && (submitted.unit==="Unknown" || Number(submitted.concentration)===0))) {
+        missing.push(both(side+" · "+missingNames[key][0],side+" · "+missingNames[key][1]));
+      }
+    }
+    if (submitted.notes.trim() || submitted.customSolvent || submitted.customClassification || submitted.purity==="Unknown") context=true;
+    const acid=submitted.classifications?.includes("Acid") || record?.cid===313;
+    const base=submitted.classifications?.includes("Base") || record?.cid===14798;
+    const ph=Number(submitted.ph);
+    if ((acid && base) || (Number.isFinite(ph) && ((acid && ph>=7)||(base && ph<=7)))) conflict=true;
+  }
+  if (!input.conditions.trim() && !input.calculation) missing.push(both("environmental conditions","الظروف البيئية"));
+  if (context) missing.push(both("verify composition and notes","التحقق من التركيب والملاحظات"));
+  if (conflict) missing.push(both("resolve inconsistent pH or classifications","تسوية تعارض الأس الهيدروجيني أو التصنيف"));
+  const unresolved=identities.length!==2;
+  const incomplete=unresolved || missing.length>0;
+  const [a,b]=identities;
+  const pair=unresolved?[]:guide.filter(g=>(g.cid===a.cid && g.partner===b.cid)||(g.cid===b.cid && g.partner===a.cid));
+  // Only exact members of the structured CDC incompatibility list qualify.
+  // Never match arbitrary substrings, negative prose, GHS hazards or user notes.
+  const direct=evidence.filter(e=>{
+    if(unresolved || e.kind!=="incompatibility") return false;
+    const other=e.solution==="A"?b:a;
+    if (e.source==="PubChem") {
+      const self=e.solution==="A"?a:b;
+      const expected="https://pubchem.ncbi.nlm.nih.gov/compound/"+self.cid+"#";
+      if (!e.url.startsWith(expected) || !e.title.endsWith("Hazardous Reactivities and Incompatibilities")) return false;
+      const match=/^incompatible with ([^.;]+)\.?$/i.exec(e.excerpt);
+      return !!match && other.name.length>2 && match[1].trim().toLowerCase()===other.name.toLowerCase();
+    }
+    if(e.source!=="NIOSH" ||
+      !/^https:\/\/www\.cdc\.gov\/niosh\/npg\/npgd\d{4}\.html$/i.test(e.url) ||
+      !e.title.endsWith("Incompatibilities & Reactivities")) return false;
+    return other.name.length>2 && e.excerpt.split("[")[0].split(/[,;]/).some(s=>s.trim().toLowerCase()===other.name.toLowerCase());
+  });
+  const interaction=direct.length>0 || pair.length>0;
+  sources.push(...direct.map(source),...pair.map(g=>({title:g.title,url:"https://www.cdc.gov/niosh/npg/npgd"+g.page+".html"})));
+  const calc=report.calculation;
+  const model=calc?.status==="calculated"?calc:null;
+  if(model) sources.push(...model.references.map(source));
+  const scoped=pair.length>0 && !incomplete && !report.autonomous?.limited &&
+    [input.a,input.b].every(s=>s.solvent==="Water" && s.state==="Liquid" && Number(s.concentration)>0 && Number(s.quantity)>0);
+  const verdict=report.autonomous?.limited || unresolved?"insufficient":scoped?"incompatible":
+    interaction?"potential":incomplete?"insufficient":"indeterminate";
+  const support=interaction?"interaction":model?"model":"insufficient";
+  const outcome=interaction?both("The identified pair presents an incompatibility concern. The exact outcome in these formulations is unresolved.",
+    "تشير هوية المادتين إلى احتمال عدم التوافق. لم تُحسم النتيجة الدقيقة لهاتين التركيبتين."):
+    model ? (isSaltBalance(model)?
+      both("The model gives a nominal concentration of "+Number(model.molPerLPerIon.toPrecision(6))+" mol/L per ion in the combined solution.",
+        "يعطي النموذج تركيزًا اسميًا لكل أيون في المحلول المدمج قدره "+Number(model.molPerLPerIon.toPrecision(6))+" mol/L."):
+      both("The submitted dilution gives a nominal analytical concentration of "+Number(model.result.analyticalMolPerL.toPrecision(6))+" mol/L.",
+        "التركيز التحليلي الاسمي وفق بيانات التخفيف هو "+Number(model.result.analyticalMolPerL.toPrecision(6))+" mol/L.")):
+    unresolved?both("The pair cannot be evaluated until both identities are resolved.","لا يمكن تقييم التفاعل قبل تأكيد هوية المادتين."):
+    both("The available records do not establish what will happen when these formulations are combined.",
+      "لا تحدد السجلات المتاحة ما يحدث عند دمج هاتين التركيبتين.");
+  const explanation=pair.length?both("NIOSH lists hydroxides for hydrogen chloride and acids for sodium hydroxide. Both matched substances fall within these opposing classes.",
+    "تدرج NIOSH الهيدروكسيدات ضمن ما يتعارض مع كلوريد الهيدروجين، والأحماض ضمن ما يتعارض مع هيدروكسيد الصوديوم. تنطبق الفئتان على المادتين المحددتين."):
+    direct.length?both("The incompatibility record for one verified identity explicitly names the other.",
+      "تذكر قائمة عدم التوافق المرجعية لإحدى المادتين المادة الأخرى بالاسم."):
+    model?both("The validated balance uses submitted quantities and final volume. It does not determine chemical compatibility.",
+      "يعتمد الميزان المتحقق منه على الكميات والحجم النهائي المقدمين ولا يحدد التوافق الكيميائي."):
+    both("Individual substance records do not establish a joint reaction. Submitted classifications and pH are unverified.",
+      "لا تثبت سجلات المواد المنفردة وقوع تفاعل مشترك. التصنيف والأس الهيدروجيني المدخلان غير متحقق منهما.");
+  if(!scoped) missing.push(both("evidence for this pair under the stated conditions","دليل يخص المادتين في الظروف المحددة"));
+  return {identities,unresolved,incomplete,conflict,verdict,support,
+    sources:[...new Map(sources.map(s=>[s.url,s])).values()],
+    narrative:{outcome,explanation,
+      hazards:interaction?both("Contact may cause a hazardous interaction. Its severity is unknown.","قد يؤدي التلامس إلى تفاعل خطر غير معلوم الشدة."):
+        both("Mixture hazards remain uncharacterized. Absence of a reported interaction does not establish safety.",
+          "لم تتحدد مخاطر المزيج. غياب دليل على التفاعل لا يثبت السلامة."),
+      action:both("Keep separate. Obtain a qualified assessment of the exact formulations before considering use together.",
+        "أبقِ المادتين منفصلتين واطلب تقييمًا متخصصًا للتركيبتين قبل النظر في استخدامهما معًا."),
+      uncertainty:both("Reference identities do not verify physical samples. Products, final pH and thermal effects have not been established.",
+        "الهويات المرجعية لا تثبت محتويات العينات الفعلية. لم تُحدد النواتج أو الأس الهيدروجيني النهائي أو التأثيرات الحرارية."),
+      missing:missing.length?both(missing.map(m=>m.en).join("; "),missing.map(m=>m.ar).join("، ")):
+        both("Verify actual formulations against their safety data sheets.","تحقق من التركيب الفعلي بمطابقة نشرات بيانات السلامة.")}};
+}

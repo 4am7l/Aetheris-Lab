@@ -1,3 +1,4 @@
+import { mixtureReview, type Proposal } from "./mixture";
 import { z } from "zod";
 import type { CalculationExplanation, CalculationReport } from "./calculation";
 import { finalResultSchema, publicRequestIdSchema, type PublicResult, type RequestInput } from "./domain";
@@ -59,6 +60,7 @@ export const assessmentSchema = z.strictObject({
 export type AgentAssessment = z.infer<typeof assessmentSchema>;
 
 export interface PreliminaryReport {
+  mixture?: Proposal;
   autonomous?: { limited: boolean; limitations: string[] };
   identities: Identity[];
   gaps: EvidenceGap[];
@@ -100,6 +102,7 @@ const source = z.strictObject({
   }),
 });
 const approvalSchema = z.strictObject({
+  mixture: mixtureReview.optional(),
   classification: finalResultSchema.shape.classification,
   conditions: text,
   hazards: z.array(text).max(12),

@@ -88,6 +88,10 @@ export function evaluate(session: ScienceSession, state: AgentExecutionState, ba
     else if (name === "niosh" && !receipt.exchanges.some(e => e.origin === "CDC")) trigger = "dependency";
     else if (name === "pubchemSafety" && hazards && !evidence.some(e => e.kind === "incompatibility")) {
       trigger = "hazard_observed";
+    } else if (name==="niosh" && hazards && !evidence.some(e=>e.kind==="incompatibility") &&
+      !prior(session,input,"pubchemSafety") && session.permissions.has("pubchem")) {
+      // A hazard profile alone does not settle a pair. Use the existing revision budget.
+      trigger="insufficient";
     } else if (!hazards && name !== "pubchemIdentity") trigger = "insufficient";
     else continue;
 

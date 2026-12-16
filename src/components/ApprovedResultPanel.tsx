@@ -1,3 +1,4 @@
+import { MixtureSummary, JointDetails } from "./Mixture";
 import { useLanguage, useText } from "../text";
 import type { PublicResult } from "../domain";
 import { resultLabel } from "../reviewText";
@@ -19,6 +20,7 @@ export function ApprovedResultPanel({ result, admin = false }: { result: PublicR
     sources.set(key,record);
   }
   result.sources.forEach(s => include(s));
+  result.mixture?.sources.forEach(s=>include(s,ar?"دليل الدمج":"Mixture evidence"));
   science.forEach(f => f.sources.forEach(s => include(s, scientificLabels[f.topic][language])));
   result.wasteAssessment?.sources.forEach(s => include(s,t("chemicalWasteAssessment")));
   const warnings = [...new Set([...result.hazards,...result.incompatibilities])];
@@ -33,8 +35,10 @@ export function ApprovedResultPanel({ result, admin = false }: { result: PublicR
       {refs.map(({url,title},j)=><p key={j}><a className="text-link" target="_blank" rel="noreferrer" href={url}>{title}</a></p>)}
     </Fold>);
   return <section className="approved-result panel">
+    {result.mixture ? <MixtureSummary data={result.mixture}/> :
+      <p className="muted">{ar?"لا يتضمن هذا التقرير السابق استنتاجًا موثقًا خاصًا بدمج المحلولين.":"This earlier report has no separately validated mixture conclusion."}</p>}
     <div><span className="assessment-badge">{t("expertResult")}</span> <small className="muted">{t("reviewedAt")} {new Date(result.reviewedAt).toLocaleDateString(language)}</small></div>
-    <h2>{t(resultLabel[result.classification])}</h2>
+    {!result.mixture && <h2>{t(resultLabel[result.classification])}</h2>}
     <Notice kind="warning">{t("approval")}
       {result.wasteAssessment && <p>{result.wasteAssessment.hazards[language]}</p>}
       {warnings.map(item=><p key={item} dir="auto">{item}</p>)}
@@ -44,6 +48,7 @@ export function ApprovedResultPanel({ result, admin = false }: { result: PublicR
     <p className="small muted">{
       (ar?"المراجع المعتمدة":"Reviewed references")+" · "+sources.size}</p>
     {!admin && <Controls print />}
+    {result.mixture && <JointDetails data={result.mixture}/>}
     <Fold icon="assignment" title={t("documentedConditions")}><p dir="auto">{result.conditions}</p></Fold>
     {groups.map(([title,icon,items])=>items.length>0 && <Fold key={icon} icon={icon} title={title} count={items.length}>{findings(items)}</Fold>)}
     <Fold icon="verified_user" title={t("hazards")} count={warnings.length}>

@@ -1,0 +1,70 @@
+import { it, expect } from "vitest";
+import { blankSolution, publicInputSchema, type RequestInput } from "./domain";
+import { assessMixture } from "../worker/mixture";
+import { calculate } from "../worker/chemistry";
+import { allowed, groundedEdits, independentSource, mixtureReview } from "./mixture";
+import type { Evidence, PreliminaryReport } from "./review";
+import benchmark from "../tests/fixtures/methanol-dilution.json";
+
+const sample = {...blankSolution, solvent:"Water", state:"Liquid", concentration:"1", unit:"g/L", temperature:"20", quantity:"1", quantityUnit:"L"} as const;
+const input:RequestInput={a:{...sample,name:"Hydrogen chloride",formula:"HCl",cas:"7647-01-0"},
+  b:{...sample,name:"Sodium hydroxide",formula:"NaOH",cas:"1310-73-2"},conditions:"Synthetic test record"};
+function fixture(submission:RequestInput, cids=[313,14798]) {
+  const report:PreliminaryReport={identities:[],gaps:[],assessment:null,calculation:calculate(submission)};
+  const evidence:Evidence[]=[];
+  cids.forEach((cid,index)=>{
+    const solution=index?"B":"A";
+    const {name,formula}=index?submission.b:submission.a;
+    report.identities.push({solution,state:"matched",records:[{name,formula,cid}]});
+    evidence.push({solution,id:crypto.randomUUID(),title:name,kind:"identity",source:"PubChem",
+      url:"https://pubchem.ncbi.nlm.nih.gov/compound/"+cid,excerpt:formula,retrievedAt:new Date().toISOString()});
+  });
+  return {report,evidence};
+}
+it("distinguishes a scoped calculation from compatibility",()=>{
+  const data=publicInputSchema.parse(benchmark);
+  const {report,evidence}=fixture(data,[887,962]);
+  const result=assessMixture(data,report,evidence);
+  expect(result.support).toBe("model");
+  expect(groundedEdits(result,result.verdict,result.narrative)).toBe(true);
+  expect(groundedEdits(result,result.verdict,{...result.narrative,outcome:{...result.narrative.outcome,en:"Final pH 7"}})).toBe(false);
+  expect(result.narrative.outcome.en).toContain("0.102");
+  expect(result.verdict).not.toBe("compatible");
+  expect(allowed(result,false,"compatible",false)).toBe(false);
+});
+it("binds the NIOSH class rule to both identities in either order",()=>{
+  for(const reverse of [true,false]){
+    const submitted=reverse?{...input,a:input.b,b:input.a}:input;
+    const {report,evidence}=fixture(submitted,reverse?[14798,313]:undefined);
+    const result=assessMixture(submitted,report,evidence);
+    expect(result.verdict).toBe("incompatible");
+    expect(result.sources.filter(s=>s.url.includes("cdc.gov"))).toHaveLength(2);
+    expect(allowed(result,false,"compatible",true)).toBe(false);
+    expect(result.narrative.explanation.ar).toContain("NIOSH");
+  }
+});
+it("retains the qualitative concern when conditions are incomplete and respects the limited-run gate",()=>{
+  const data={...input,conditions:"",a:{...input.a,quantity:"Unknown"}};
+  const {report,evidence}=fixture(data);
+  const result=assessMixture(data,report,evidence);
+  expect(result.verdict).toBe("potential");
+  expect(result.narrative.missing.en).toContain("A · quantity");
+  const limited=assessMixture(data,{...report,autonomous:{limited:true,limitations:[]}},evidence);
+  expect(limited.verdict).toBe("insufficient");
+  expect(limited.support).toBe("interaction");
+  expect(allowed(limited,true,"incompatible",true)).toBe(false);
+});
+it("does not resolve unknowns, contradictory identifiers or unsupported calculations by guessing",()=>{
+  const {report,evidence}=fixture(input);
+  expect(assessMixture(input,report,evidence.slice(1)).verdict).toBe("insufficient");
+  expect(assessMixture({...input,a:{...input.a,cas:"7732-18-5"}},report,evidence).unresolved).toBe(true);
+  const data={...input,b:{...sample,name:"Water",formula:"H2O"}};
+  const other=fixture(data,[313,962]);
+  other.evidence.push({...other.evidence[0],kind:"hazard",excerpt:"Water"});
+  const result=assessMixture(data,other.report,other.evidence);
+  expect(result.verdict).toBe("indeterminate");
+  expect(result.support).toBe("insufficient");
+  expect(result.narrative.outcome.en).not.toContain("mol/L");
+  expect(mixtureReview.safeParse({verdict:result.verdict,narrative:result.narrative,confirmed:false}).success).toBe(false);
+  expect(independentSource("https://example.org/a#b",["https://example.org/a"])).toBe(false);
+});

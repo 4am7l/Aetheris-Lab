@@ -1,3 +1,4 @@
+import { MixtureSummary, JointDetails } from "../../src/components/Mixture";
 import { Fold } from "../../src/components/Assessment";
 import { useLanguage } from "../../src/text";
 import { findingContent } from "./scientificText";
@@ -62,7 +63,8 @@ export function AgentReport({ request, children }: { request: AdminRequestDetail
 
   return (
     <section className="panel admin-section">
-      <h2>{t("preliminaryAssessment")}</h2>
+      {report?.mixture ? <MixtureSummary data={report.mixture} draft/> : <h2>{t("preliminaryAssessment")}</h2>}
+      {report && !report.mixture && <p>{ar?"لا يتضمن هذا السجل تحليلًا موثقًا للمزيج.":"This earlier draft has no validated joint assessment."}</p>}
       {!run && <Notice>{t("agentWaiting")}</Notice>}
       {run?.status === "running" && <Notice>{t("agentRunning")}</Notice>}
       {run?.status === "unconfigured" && <Notice kind="warning">{t("agentUnconfigured")}</Notice>}
@@ -80,6 +82,7 @@ export function AgentReport({ request, children }: { request: AdminRequestDetail
         <p className="assessment-badge">{t("evidenceGaps")} · {report.gaps.length} · {t("retrievedEvidence")} · {unique.length}</p>
       </>}
       {children}
+      {report?.mixture && <JointDetails data={report.mixture}/>}
       {report && <>
         <Fold icon="science" title={ar?"التحليل العلمي":"Scientific analysis"} count={report.scientificReport?.findings.length}>
           <Fold title={t("catalogMatches")}>
@@ -96,7 +99,7 @@ export function AgentReport({ request, children }: { request: AdminRequestDetail
           </Fold>
           <ScientificAssessment request={request} />
         </Fold>
-        <Fold icon="verified_user" title={ar?"المخاطر الكيميائية":"Chemical hazards"} count={unique.filter(([e])=>e.kind!=="identity").length}>
+        <Fold icon="verified_user" title={ar?"المخاطر الكيميائية والتفاعلات":"Chemical hazards and interactions"} count={unique.filter(([e])=>e.kind!=="identity").length}>
           {(["A","B"] as const).map(side => {
             const items = unique.filter(([e])=>e.solution===side && e.kind!=="identity");
             return <Fold key={side} title={t("solution")+" "+side} count={items.length}>

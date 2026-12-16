@@ -1,3 +1,4 @@
+import { keys, labels, mixtureFields, type Mixture } from "../mixture";
 import { total, type GreenRecord } from "./green";
 import { jsPDF } from "jspdf";
 import type { AssessmentImpactValues, AssessmentStatistics, ImpactMetric, ImpactOverview } from "./contracts";
@@ -150,7 +151,7 @@ function preventionRows(records:GreenRecord[], lang:LabLanguage, overview=false)
   ];
 }
 
-export function operationPdf(id: string, data: AssessmentStatistics, lang: LabLanguage) {
+export function operationPdf(id: string, data: AssessmentStatistics, lang: LabLanguage, mixture?:Mixture) {
   const t = (en: string, ar: string) => words(lang, en, ar);
   const amount = (value: number | null, unit: string) => ltr(lang, numberLabel(lang, value, unit));
   const guideRows: Row[] = data.fixedGuide.length ? [
@@ -172,6 +173,12 @@ export function operationPdf(id: string, data: AssessmentStatistics, lang: LabLa
     { text: t("Input volume assessed", "حجم المدخلات المقيّمة") + " · " + amount(data.assessed.liters, "L") },
     { text: t("Input mass assessed", "كتلة المدخلات المقيّمة") + " · " + amount(data.assessed.kilograms, "kg") },
     ...preventionRows(data.green?[data.green]:[],lang),
+    ...(mixture ? [
+      {text:t("Mixture Assessment Result","نتيجة دمج المحلولين"),heading:true},
+      {text:labels[mixture.verdict][lang==="ar"?1:0]},
+      ...keys.map(k=>({text:mixtureFields[k][lang==="ar"?1:0]+" · "+mixture.narrative[k][lang]})),
+      ...mixture.sources.map(s=>({text:s.title+" · "+s.url})),
+    ]:[]),
     ...metricRows(lang, data), ...guideRows, ...limitations(lang),
   ], "aetheris-impact-" + id + "-" + lang + ".pdf");
 }
