@@ -130,8 +130,10 @@ function preventionRows(records:GreenRecord[], lang:LabLanguage, overview=false)
   const t=(en:string,ar:string)=>words(lang,en,ar);
   const section=(items:GreenRecord[],title:string):Row[]=>{
     const values=total(items);
+    const fees=items.flatMap(r=>r.disposalCost==null?[]:[r.disposalCost]);
     return [
       {heading:true,text:title+(overview?" · "+items.length:"")},
+      ...(fees.length ? [{text:t("Modeled disposal included in total","تكلفة التخلص المقدرة ضمن المجموع")+" · "+ltr(lang,numberLabel(lang,fees.reduce((a,b)=>a+b,0),"JOD"))}] : []),
       ...([["cost","JOD",t("Estimated savings","الوفر التقديري")],
         ["material","JOD",t("Material value","قيمة المواد")],
         ["liters","L",t("Waste avoided","النفايات المتجنبة")],

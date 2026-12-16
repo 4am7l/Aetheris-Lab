@@ -60,6 +60,10 @@ export const assessmentSchema = z.strictObject({
 export type AgentAssessment = z.infer<typeof assessmentSchema>;
 
 export interface PreliminaryReport {
+  research?: {
+    records: {url:string;title:string;excerpt:string;retrievedAt:string;side?:SolutionSide;scope:"lead"|"substance"}[];
+    attempts: {url:string;status:"retrieved"|"unverified"|"unavailable"}[];
+  };
   mixture?: Proposal;
   autonomous?: { limited: boolean; limitations: string[] };
   identities: Identity[];

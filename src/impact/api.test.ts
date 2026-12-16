@@ -664,6 +664,19 @@ describe("reviewed calculations and outcomes", () => {
 });
 
 describe("fixed source reference rates", () => {
+  it("prices all 25 guide formulations as partial scenarios without confirming savings", async()=>{
+    const rows=db.prepare("SELECT cas,formula,nameEn,concentration FROM fixed_guide_reference").all();
+    expect(rows).toHaveLength(25);
+    for(const row of rows){
+      const percent=String(row.concentration).includes("%");
+      const receipt=await submit(String(row.nameEn),{cas:row.cas,formula:row.formula,solvent:percent?"Unknown":"Water",
+        concentration:parseFloat(String(row.concentration)).toString(),unit:percent?"% w/w":"mol/L"});
+      const result=await call(base+"/green/"+receipt.id,undefined,receipt.trackingToken).then(r=>r.json());
+      expect(result.cost,String(row.nameEn)).toBeGreaterThan(0);
+      expect(result.action).toBeNull();
+      expect(result.partial).toBe(true);
+    }
+  },30000);
   it("counts an explicit receipt action once and keeps guide estimates separate", async () => {
     const receipt=await submit("Sodium hydroxide",{cas:"1310-73-2",formula:"NaOH",concentration:"1"});
     const path=base+"/green/"+receipt.id;

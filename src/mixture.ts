@@ -44,6 +44,8 @@ export type Proposal = Mixture & { unresolved:boolean; incomplete:boolean; confl
 
 export function allowed(proposal: Proposal, limited: boolean, decision: Verdict, independent: boolean) {
   if (decision === "insufficient") return true;
+  if (decision === "potential" && proposal.verdict === "potential" && proposal.support === "interaction" &&
+      !proposal.unresolved && !proposal.conflict) return true;
   if (limited || proposal.unresolved) return false;
   if (decision === "indeterminate") return true;
   if (decision === "potential") return proposal.support === "interaction" || independent;

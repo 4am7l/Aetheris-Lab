@@ -36,3 +36,12 @@ it.each([
     async () => JSON.stringify({ PropertyTable: { Properties: [record] } }));
   expect(result.state).toBe(expected);
 });
+
+it("requires agreement for the aqueous ammonia synonym", async()=>{
+  const solution={...blankSolution,name:"Ammonia solution",cas:"1336-21-6",formula:"NH4OH"};
+  const read=async(url:string)=>url.includes("Ammonia%20solution")?null:JSON.stringify({PropertyTable:{Properties:[
+    {CID:14923,Title:"Ammonium Hydroxide",MolecularFormula:"H5NO"}
+  ]}});
+  expect((await identityOf(solution,read)).state).toBe("matched");
+  expect((await identityOf({...solution,formula:"NH3"},read)).state).toBe("ambiguous");
+});

@@ -216,7 +216,12 @@ export async function identityOf(solution: Solution, read = retrieve) {
   const usableName = name !== unknown && name !== cas;
   const embeddedFormula = usableName ? molecularFormula(name) : null;
   const byCas = cas === unknown ? [] : await compounds("name", cas, read);
-  const byName = usableName && !embeddedFormula ? await compounds("name", name, read) : [];
+  // ILO/WHO ICSC 0215 identifies aqueous ammonia under this CAS. Require
+  // independent agreement by name, CAS, CID and formula, never infer strength.
+  const aqueousAmmonia = name.toLowerCase() === "ammonia solution" && cas === "1336-21-6"
+    && formula === molecularFormula("NH4OH") && byCas.length === 1 && byCas[0].CID === 14923
+    && byCas[0].Title.toLowerCase() === "ammonium hydroxide" && molecularFormula(byCas[0].MolecularFormula) === formula;
+  const byName = usableName && !embeddedFormula ? await compounds("name", aqueousAmmonia ? "Ammonium hydroxide" : name, read) : [];
   const candidates = byCas.length ? byCas : byName;
   const formulaText = formula ? chemicalText(solution.formula) : embeddedFormula ? name : undefined;
   const targetFormula = formula ?? embeddedFormula;
@@ -322,7 +327,7 @@ export async function pubchemSafety(record: Compound, read = retrieve): Promise<
   return found;
 }
 
-function htmlText(html: string) {
+export function htmlText(html: string) {
   return html.replace(/<[^>]*>/g, " ").replace(/&(amp|lt|gt|quot|apos|nbsp|#\d{1,6}|#x[0-9a-f]{1,6});/gi,
     (original, entity: string) => {
       const named: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };

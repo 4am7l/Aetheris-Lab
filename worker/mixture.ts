@@ -71,24 +71,45 @@ export function assessMixture(input:RequestInput, report:PreliminaryReport, evid
   }
   // Only exact members of the structured CDC incompatibility list qualify.
   // Never match arbitrary substrings, negative prose, GHS hazards or user notes.
+  const classEvidence = new Set<Evidence>();
   const direct=evidence.filter(e=>{
-    if(unresolved || e.kind!=="incompatibility") return false;
+    if(unresolved || e.excerpt.length>=900 || e.kind!=="incompatibility") return false;
     const other=e.solution==="A"?b:a;
     const aliases=identifiers(other);
     if (e.source==="PubChem") {
       const self=e.solution==="A"?a:b;
       const expected="https://pubchem.ncbi.nlm.nih.gov/compound/"+self.cid+"#";
-      if (!e.url.startsWith(expected) || !e.title.endsWith("Hazardous Reactivities and Incompatibilities")) return false;
+      if (!e.url.startsWith(expected)) return false;
+      const attributed = e.title.includes("NOAA CAMEO via PubChem · ") && e.title.endsWith(" · Reactivity Profile")
+        || e.title.includes("ILO-WHO ICSC via PubChem · ") && e.title.endsWith(" · Chemical Dangers");
+      if (!attributed && !e.title.endsWith("Hazardous Reactivities and Incompatibilities")) return false;
+      if (attributed && e.excerpt.length < 900) {
+        // Only a complete affirmative sentence with both subjects bound.
+        const sentence = normalize(e.excerpt);
+        if (["reacts with ", "reacts violently with ", "is incompatible with "].some(verb =>
+          [...aliases].some(alias => sentence === normalize(self.name) + " " + verb + alias ||
+            (e.title.endsWith(" · Chemical Dangers") && sentence === verb + alias)))) return true;
+      }
       const match=/^incompatible with ([^.;]+)\.?$/i.exec(e.excerpt);
       return !!match && match[1].split(/,| and /i).some(token=>aliases.has(normalize(token)));
     }
     if(e.source!=="NIOSH" ||
       !/^https:\/\/www\.cdc\.gov\/niosh\/npg\/npgd\d{4}\.html$/i.test(e.url) ||
       !e.title.endsWith("Incompatibilities & Reactivities")) return false;
-    return e.excerpt.split("[")[0].split(/[,;]/).some(token=>aliases.has(normalize(token)));
+    const entries = e.excerpt.split("[")[0].split(/[,;]/).map(normalize);
+    if (entries.some(token=>aliases.has(token))) return true;
+    // Class membership must come from the other CID's reported GHS statements.
+    const oxidizer = evidence.find(row => row.solution === other.side && row.kind === "hazard" &&
+      row.source === "PubChem" && row.url === "https://pubchem.ncbi.nlm.nih.gov/compound/" + other.cid + "#GHS%20Classification" &&
+      row.title.endsWith(" · GHS Classification") && /^H27[012](?:\s|:)/.test(row.excerpt));
+    if (oxidizer && entries.some(token => /^(oxidizers|oxidizing agents|oxidants)$/.test(token))) {
+      classEvidence.add(oxidizer);
+      return true;
+    }
+    return false;
   });
   const interaction=direct.length>0 || pair.length>0;
-  sources.push(...direct.map(source),...pair.map(g=>({title:g.title,url:"https://www.cdc.gov/niosh/npg/npgd"+g.page+".html"})));
+  sources.push(...[...classEvidence].map(source),...direct.map(source),...pair.map(g=>({title:g.title,url:"https://www.cdc.gov/niosh/npg/npgd"+g.page+".html"})));
   const aqueousPair=pair.length>0 && [input.a,input.b].every(s=>s.solvent==="Water" && s.state==="Liquid");
   if (aqueousPair) sources.push({title:"NOAA CAMEO · Sodium hydroxide solution · Reactivity profile",
     url:"https://cameochemicals.noaa.gov/chemical/1499"});
@@ -119,6 +140,8 @@ export function assessMixture(input:RequestInput, report:PreliminaryReport, evid
       "لا تحدد السجلات المتاحة ما يحدث عند دمج هاتين التركيبتين.");
   const explanation=pair.length?both("NIOSH lists hydroxides for hydrogen chloride and acids for sodium hydroxide. Both matched substances fall within these opposing classes.",
     "تدرج NIOSH الهيدروكسيدات ضمن ما يتعارض مع كلوريد الهيدروجين، والأحماض ضمن ما يتعارض مع هيدروكسيد الصوديوم. تنطبق الفئتان على المادتين المحددتين."):
+    classEvidence.size?both("NIOSH lists oxidizers as incompatible with one constituent. The other has an oxidizing GHS classification in PubChem. This class warning does not establish a reaction for the submitted concentrations.",
+      "تدرج NIOSH المؤكسدات ضمن المواد غير المتوافقة مع أحد المكوّنين، ويصنف سجل PubChem المكوّن الآخر كمؤكسد. لا يثبت هذا التحذير وقوع تفاعل عند التركيزات المقدمة."):
     direct.length?both("The incompatibility record for one verified identity explicitly names the other.",
       "تذكر قائمة عدم التوافق المرجعية لإحدى المادتين المادة الأخرى بالاسم."):
     model?both("The validated balance uses submitted quantities and final volume. It does not determine chemical compatibility.",

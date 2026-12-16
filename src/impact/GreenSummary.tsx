@@ -67,16 +67,19 @@ export function GreenSummary({id,api,owner=false}:{id:string;api:LabApi;owner?:b
     {query.isPending&&<p role="status">{t("Calculating…","جارٍ الحساب…")}</p>}
     {d&&<>
       <Figures data={d}/>
-      {d.lines.some(l=>l.liters===null)&&<p>{t("Full-volume confirmation requires measured liquid volumes for both inputs.","يتطلب تأكيد الحفاظ على الكميتين حجمًا مقاسًا لكل سائل.")}</p>}
+      {d.disposalCost!=null && <p>{t("Modeled disposal included in potential savings","تكلفة التخلص المقدرة المشمولة في الوفر المحتمل")} · <bdi>{format(d.disposalCost,"JOD")}</bdi></p>}
+      {d.lines.some(l=>l.liters===null || l.volumeOnly)&&<p>{t("Full-volume confirmation requires measured liquid volumes for both inputs.","يتطلب تأكيد الحفاظ على الكميتين حجمًا مقاسًا لكل سائل.")}</p>}
       <p>{d.incompatible?t("Keeping incompatible inputs separate may preserve stock and avoid hazardous mixed waste.","قد يحافظ فصل المواد غير المتوافقة على المخزون ويجنب تكوين نفايات مختلطة خطرة."):
       t("Avoiding an unnecessary mixture may preserve materials and reduce waste treatment.","قد يسهم تجنّب الخلط غير الضروري في حفظ المواد وتقليل معالجة النفايات.")} {t("No mixing or savings assumed. This is not safety clearance.","لا يفترض التقدير حدوث خلط أو وفر فعلي، ولا يمنح تصريحًا بالخلط.")}</p>
       {d.partial&&<div role="note"><strong>{t("Partial estimates","تقديرات جزئية")}</strong>
-      {d.lines.map(l=><div key={l.side}>{l.liters===null?l.side+t(" · Measured liquid volume missing."," · ينقص حجم السائل المقاس."):
+      {d.lines.map(l=><div key={l.side}>{l.volumeOnly?l.side+t(" · Physical state unconfirmed."," · الحالة الفيزيائية غير مؤكدة."):l.liters===null?l.side+t(" · Measured liquid volume missing."," · ينقص حجم السائل المقاس."):
+        l.comparison?l.side+t(" · Imported comparison only. Excluded from savings."," · سعر مستورد للمقارنة فقط ولا يدخل في الوفورات."):
         l.cost===null?l.side+t(" · No matching formulation or price. Volume only."," · لا توجد تركيبة أو تسعيرة مطابقة. احتُسب الحجم فقط."):
         !l.matched?l.side+t(" · Guide price scenario only. Concentration or formulation is unconfirmed for carbon."," · تقدير سعري فقط. التركيز أو التركيبة غير مؤكدة لحساب الكربون."):""}</div>)}</div>}
       <Fold icon="science" title={t("Prices, assumptions and calculations","الأسعار والافتراضات وطريقة الحساب")}>
       {d.lines.map(l=><div key={l.side}><h4>{l.side} · <bdi>{l.name}</bdi> · {format(l.liters,"L")}</h4>
-      {l.rate!==undefined&&<>
+      {l.comparison && l.source && <p><a href={l.source} target="_blank" rel="noreferrer">{t("Imported retail comparison, excluding shipping and customs","سعر تجزئة مستورد للمقارنة، دون الشحن والجمارك")}</a> · {format(l.rate!,"JOD/L")} · {format(l.material,"JOD")}</p>}
+      {!l.comparison && l.rate!==undefined&&<>
         {!l.matched && <p>{t("Illustrative price for the guide formulation only. The submitted concentration or grade has not been matched.","سعر استرشادي لتركيبة الدليل فقط. لم تُثبت مطابقة التركيز أو الدرجة المدخلة.")}</p>}
         <p>{t("Guide concentration and provisional waste category","تركيز الدليل وتصنيف النفايات الأولي")} · {l.strength} · {l.waste}</p>
         <p>{l.source?<a href={l.source} target="_blank" rel="noreferrer">{t("Jordan retail proxy","سعر تجزئة أردني استرشادي")} · {l.source.includes("abchemjo")?"12.60 JOD / 2.5 L":"3.50 JOD / 1 L"}</a>:t("Material estimate from combined guide rate","قيمة المادة المقدرة من سعر الدليل الإجمالي")+" ("+format(l.guide!,"JOD/L")+")"} · {format(l.rate,"JOD/L")} + {format(l.disposal!,"JOD/L")} {t("disposal","للتخلص")} · {format(l.cost,"JOD")}</p>
@@ -87,7 +90,7 @@ export function GreenSummary({id,api,owner=false}:{id:string;api:LabApi;owner?:b
       <p><a href="https://jfranews.com.jo/article/383034" target="_blank" rel="noreferrer">{t("Historical Jordan fee scenario","سيناريو الرسوم الأردنية التاريخية")}</a> · {t("296 JOD/t organic, 173 inorganic liquid. Water-equivalent 1 kg/L for comparison only, not actual density or a current quote.","296 دينارًا للطن العضوي و173 للسائل غير العضوي. مكافئ مائي 1 كغ/لتر للمقارنة فقط، وليس كثافة فعلية أو عرض سعر حاليًا.")}</p>
       </Fold>
       {d.action?<p role="status"><strong>{d.action==="reused"?t("Safe reuse confirmed by user","أكد المستخدم إعادة الاستخدام الآمن"):t("Waste prevention confirmed by user","أكد المستخدم منع الهدر")}</strong> · {t("Values remain estimates.","تبقى القيم تقديرية.")}</p>:
-      owner&&d.approved&&d.lines.every(l=>l.liters)&&<fieldset className="impact-details">
+      owner&&d.approved&&d.lines.every(l=>l.liters && !l.volumeOnly)&&<fieldset className="impact-details">
         <legend>{t("Optional confirmation of a past action","تأكيد اختياري لإجراء سابق")}</legend>
         <p>{t("Only confirm if you actually prevented disposal of both full quantities. Never mix to confirm. Each assessment counts once.","أكد فقط إن تجنبت فعليًا التخلص من كامل الكميتين. لا تخلط للتأكيد. يُحتسب التقييم مرة واحدة.")}</p>
         {["prevented","reused"].map(a=><p key={a}><label><input type="radio" name={"action-"+id} checked={choice===a} onChange={()=>setChoice(a)}/>
