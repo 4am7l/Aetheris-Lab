@@ -94,6 +94,7 @@ export function scientificReferences(
 export const reviewDecisions = ["Approved", "Rejected", "Needs More Information"] as const;
 export type ReviewDecision = typeof reviewDecisions[number];
 const text = z.string().trim().min(1).max(2500);
+const optionalText = z.string().trim().max(2500);
 const source = z.strictObject({
   title: z.string().trim().min(1).max(250),
   url: z.url({ protocol: /^https$/ }).max(1500).refine((value) => {
@@ -104,12 +105,12 @@ const source = z.strictObject({
 const approvalSchema = z.strictObject({
   mixture: mixtureReview.optional(),
   classification: finalResultSchema.shape.classification,
-  conditions: text,
+  conditions: optionalText,
   hazards: z.array(text).max(12),
   incompatibilities: z.array(text).max(12),
-  storage: text,
-  container: text,
-  limitations: z.array(text).min(1).max(12),
+  storage: optionalText,
+  container: optionalText,
+  limitations: z.array(text).max(12),
   evidenceIds: z.array(publicRequestIdSchema).max(20),
   externalSources: z.array(source).max(5),
   scientificSections: scientificSectionInputSchema.optional(),

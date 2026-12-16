@@ -207,8 +207,15 @@ async function decide(request: Request, env: Env, requestId: string, reviewer: s
       if (!wasteVerified) return error("WASTE_REVIEW_REQUIRED", 400);
       reviewedWaste = { ...section, sources: uniqueSources([...entries, ...mixtureSources]) };
     }
+    const normalizedAuthored = {
+      ...authored,
+      conditions: authored.conditions || "Not assessed",
+      storage: authored.storage || "Not assessed",
+      container: authored.container || "Not assessed",
+      limitations: authored.limitations.length ? authored.limitations : ["Not assessed"],
+    };
     const validated = finalResultSchema.safeParse({
-      ...authored, mixture:joint, sources, scientificReport, wasteAssessment: reviewedWaste,
+      ...normalizedAuthored, mixture:joint, sources, scientificReport, wasteAssessment: reviewedWaste,
       reviewerId: reviewer, reviewedAt: createdAt, decision: "approved",
     });
     if (!validated.success) return error("INVALID_REVIEW", 400);
