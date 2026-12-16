@@ -37,7 +37,7 @@ export function ApprovedResultPanel({ result, admin = false }: { result: PublicR
   return <section className="approved-result panel">
     {result.mixture ? <MixtureSummary data={result.mixture}/> :
       <p className="muted">{ar?"لا يتضمن هذا التقرير السابق استنتاجًا موثقًا خاصًا بدمج المحلولين.":"This earlier report has no separately validated mixture conclusion."}</p>}
-    <div><span className="assessment-badge">{t("expertResult")}</span> <small className="muted">{t("reviewedAt")} {new Date(result.reviewedAt).toLocaleDateString(language)}</small></div>
+    <div>{!result.mixture && <span className="assessment-badge">{t("expertResult")}</span>} <small className="muted">{t("reviewedAt")} {new Date(result.reviewedAt).toLocaleDateString(language)}</small></div>
     {!result.mixture && <h2>{t(resultLabel[result.classification])}</h2>}
     <Notice kind="warning">{t("approval")}
       {result.wasteAssessment && <p>{result.wasteAssessment.hazards[language]}</p>}
@@ -51,7 +51,8 @@ export function ApprovedResultPanel({ result, admin = false }: { result: PublicR
     {result.mixture && <JointDetails data={result.mixture}/>}
     <Fold icon="assignment" title={t("documentedConditions")}><p dir="auto">{result.conditions}</p></Fold>
     {groups.map(([title,icon,items])=>items.length>0 && <Fold key={icon} icon={icon} title={title} count={items.length}>{findings(items)}</Fold>)}
-    <Fold icon="verified_user" title={t("hazards")} count={warnings.length}>
+    <Fold icon="verified_user" title={result.mixture?(ar?"مخاطر دمج المحلولين":"Mixture-specific hazards"):t("hazards")} count={result.mixture?undefined:warnings.length}>
+      {result.mixture && <p>{result.mixture.narrative.hazards[language]}</p>}
 
       <Fold title={t("storage")}><p dir="auto">{result.container}</p></Fold>
       {result.incompatibilities.length>0 && <Fold title={t("incompatibilities")}>{result.incompatibilities.map(item=><p dir="auto" key={item}>{item}</p>)}</Fold>}
@@ -64,7 +65,8 @@ export function ApprovedResultPanel({ result, admin = false }: { result: PublicR
         </Fold>)}
     </Fold>
     {result.wasteAssessment && <WasteAssessmentSection assessment={result.wasteAssessment} />}
-    <Fold icon="info" title={t("limitations")} count={limits.length}>
+    <Fold icon="info" title={result.mixture?(ar?"القيود العلمية والمعلومات الناقصة":"Scientific limitations and missing information"):t("limitations")} count={limits.length}>
+      {result.mixture && <p>{result.mixture.narrative.missing[language]}</p>}
       <ul>{limits.map(item=><li dir="auto" key={item}>{item}</li>)}</ul>
       {findings(science.filter(f=>["uncertainty","missing"].includes(f.topic)))}
     </Fold>

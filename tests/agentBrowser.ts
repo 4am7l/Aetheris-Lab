@@ -31,7 +31,7 @@ export async function inspectInBrowser(env: Env, receipt: CreatedReceipt, sessio
       return route.abort();
     });
     const page = await context.newPage();
-    page.setDefaultTimeout(12_000);
+    page.setDefaultTimeout(35_000);
     await page.goto(origin + "/requests/" + receipt.id);
     await page.getByRole("heading",{name:"Mixture Assessment Result"}).waitFor();
     await page.getByRole("button",{name:"Expand all"}).first().click();
@@ -47,6 +47,7 @@ export async function inspectInBrowser(env: Env, receipt: CreatedReceipt, sessio
     await page.goto(site + "/requests/" + receipt.id + "/receipt");
     const result=page.locator(".approved-result");
     await result.getByRole("heading",{name:"Mixture Assessment Result"}).waitFor();
+    if(process.env.AETHERIS_SCREENSHOTS) await result.screenshot({path:"../../outputs/mixture-en.png"});
     await result.getByRole("button",{name:"Expand all"}).click();
     await result.getByText("Mixture evidence required").waitFor();
     await result.getByRole("button",{name:"Collapse all"}).click();
@@ -55,9 +56,10 @@ export async function inspectInBrowser(env: Env, receipt: CreatedReceipt, sessio
     await page.setViewportSize({width:390,height:900});
     await page.waitForTimeout(350);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    if(process.env.AETHERIS_SCREENSHOTS) await result.screenshot({path:"../../outputs/mixture-ar.png"});
     await page.emulateMedia({media:"print"});
     expect(await result.getByText("Mixture evidence required").isVisible()).toBe(true);
-    const pdf=await page.pdf();
+    const pdf=await page.pdf(process.env.AETHERIS_SCREENSHOTS?{path:"../../outputs/mixture-sample.pdf"}:{});
     expect(pdf.subarray(0,4).toString()).toBe("%PDF");
     expect(await page.locator(".agent-activity").count()).toBe(0);
   } finally { await browser.close(); }

@@ -176,6 +176,13 @@ export function operationPdf(id: string, data: AssessmentStatistics, lang: LabLa
     ...(mixture ? [
       {text:t("Mixture Assessment Result","نتيجة دمج المحلولين"),heading:true},
       {text:labels[mixture.verdict][lang==="ar"?1:0]},
+      {text:t("Evidence sufficiency","كفاية الأدلة")+" · "+({
+        reviewed:t("Reviewer-supplied pair evidence","دليل خاص بالمزيج من المراجع"),
+        interaction:t("Qualitative interaction evidence","دليل نوعي على التفاعل"),
+        model:t("Calculation scope only","نطاق الحساب فقط"),
+        insufficient:t("No validated pair evidence","لا يوجد دليل متحقق منه للمزيج"),
+      })[mixture.support]},
+      ...mixture.identities.map(i=>({text:i.side+" · "+i.name+" · "+i.formula+" · CID "+i.cid})),
       ...keys.map(k=>({text:mixtureFields[k][lang==="ar"?1:0]+" · "+mixture.narrative[k][lang]})),
       ...mixture.sources.map(s=>({text:s.title+" · "+s.url})),
     ]:[]),

@@ -4,7 +4,7 @@ import { Notice } from "../ui";
 import { Fold } from "./Assessment";
 import "./mixture.css";
 
-export function MixtureSummary({ data, draft=false }: {data:Mixture;draft?:boolean}) {
+export function MixtureSummary({ data, draft=false, archived=false }: {data:Mixture;draft?:boolean;archived?:boolean}) {
   const lang=useLanguage();
   const ar=lang==="ar";
   const i=ar?1:0;
@@ -16,7 +16,7 @@ export function MixtureSummary({ data, draft=false }: {data:Mixture;draft?:boole
   };
   return <section className="mixture-summary">
     <div className="mixture-heading">
-      <h2>{ar?"نتيجة دمج المحلولين":"Mixture Assessment Result"}</h2>
+      {!archived && <h2>{ar?"نتيجة دمج المحلولين":"Mixture Assessment Result"}</h2>}
       <span>{draft?(ar?"مقترح للمراجعة":"Proposed for review"):(ar?"اعتمده المراجع":"Reviewer approved")}</span>
     </div>
     <h3>{labels[data.verdict][i]}</h3>

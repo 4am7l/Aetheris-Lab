@@ -63,7 +63,11 @@ export function AgentReport({ request, children }: { request: AdminRequestDetail
 
   return (
     <section className="panel admin-section">
-      {report?.mixture ? <MixtureSummary data={report.mixture} draft/> : <h2>{t("preliminaryAssessment")}</h2>}
+      {report?.mixture ? request.approvedResult ?
+        <Fold title={ar?"المقترح الأصلي قبل المراجعة":"Original proposal before review"} icon="assignment">
+          <MixtureSummary data={report.mixture} draft archived/>
+          <JointDetails data={report.mixture}/>
+        </Fold> : <MixtureSummary data={report.mixture} draft/> : <h2>{t("preliminaryAssessment")}</h2>}
       {report && !report.mixture && <p>{ar?"لا يتضمن هذا السجل تحليلًا موثقًا للمزيج.":"This earlier draft has no validated joint assessment."}</p>}
       {!run && <Notice>{t("agentWaiting")}</Notice>}
       {run?.status === "running" && <Notice>{t("agentRunning")}</Notice>}
@@ -82,7 +86,7 @@ export function AgentReport({ request, children }: { request: AdminRequestDetail
         <p className="assessment-badge">{t("evidenceGaps")} · {report.gaps.length} · {t("retrievedEvidence")} · {unique.length}</p>
       </>}
       {children}
-      {report?.mixture && <JointDetails data={report.mixture}/>}
+      {report?.mixture && !request.approvedResult && <JointDetails data={report.mixture}/>}
       {report && <>
         <Fold icon="science" title={ar?"التحليل العلمي":"Scientific analysis"} count={report.scientificReport?.findings.length}>
           <Fold title={t("catalogMatches")}>

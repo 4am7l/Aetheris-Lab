@@ -68,3 +68,12 @@ it("does not resolve unknowns, contradictory identifiers or unsupported calculat
   expect(mixtureReview.safeParse({verdict:result.verdict,narrative:result.narrative,confirmed:false}).success).toBe(false);
   expect(independentSource("https://example.org/a#b",["https://example.org/a"])).toBe(false);
 });
+
+it("uses an exact pair statement without promoting a loose name match",()=>{
+  const submitted={...input,b:{...sample,name:"Water",formula:"H2O"}};
+  const {report,evidence}=fixture(submitted,[313,962]);
+  const item:Evidence={...evidence[0],kind:"incompatibility",url:evidence[0].url+"#Hazardous",
+    title:"Synthetic · Hazardous Reactivities and Incompatibilities",excerpt:"Not incompatible with Water."};
+  expect(assessMixture(submitted,report,[...evidence,item]).support).toBe("insufficient");
+  expect(assessMixture(submitted,report,[...evidence,{...item,excerpt:"Incompatible with Water."}]).verdict).toBe("potential");
+});
