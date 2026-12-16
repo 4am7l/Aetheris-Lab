@@ -177,13 +177,23 @@ function chemicalText(value: string) {
 // Compare elemental counts for simple molecular or condensed formulas.
 function molecularFormula(value: string) {
   const text = chemicalText(value);
-  if (!/^(?:[A-Z][a-z]?\d*){1,40}$/.test(text)) return null;
+  if (!text || text.length > 500) return null;
   const elements = new Map<string, number>();
-  for (const [, element, digits] of text.matchAll(/([A-Z][a-z]?)(\d*)/g)) {
-    const count = digits ? Number(digits) : 1;
-    if (!Number.isSafeInteger(count) || count < 1 || count > 10_000) return null;
-    elements.set(element, (elements.get(element) ?? 0) + count);
+  let tokens = 0;
+  let position = 0;
+  // One level of parenthesized groups. Never expand input strings by a multiplier.
+  for (const part of text.matchAll(/([A-Z][a-z]?|\((?:[A-Z][a-z]?\d*)+\))(\d*)/g)) {
+    if (part.index !== position) return null;
+    position += part[0].length;
+    const multiplier = Number(part[2] || 1);
+    if (!Number.isSafeInteger(multiplier) || multiplier < 1 || multiplier > 10_000) return null;
+    for (const [, element, digits] of part[1].matchAll(/([A-Z][a-z]?)(\d*)/g)) {
+      const count = Number(digits || 1) * multiplier;
+      if (++tokens > 40 || !Number.isSafeInteger(count) || count < 1 || count > 10_000) return null;
+      elements.set(element, (elements.get(element) ?? 0) + count);
+    }
   }
+  if (position !== text.length) return null;
   return JSON.stringify([...elements].sort(([a], [b]) => a.localeCompare(b)));
 }
 
@@ -253,9 +263,32 @@ export async function pubchemSafety(record: Compound, read = retrieve): Promise<
   );
   if (!data) return [];
   const result = z.object({
-    Record: z.object({ RecordNumber: z.int(), Section: z.array(z.unknown()) }),
+    Record: z.object({ RecordNumber: z.int(), Reference: z.unknown().optional(), Section: z.array(z.unknown()) }),
   }).parse(JSON.parse(data)).Record;
   if (result.RecordNumber !== record.CID) throw new Error("WRONG_COMPOUND");
+  // A CID can include deposits for other formulations. Bind each attribution
+  // to a unique reference number and an exact compound name.
+  const deposits = new Map<number, string>();
+  const seen = new Set<number>();
+  const reference = z.object({ ReferenceNumber: z.int(), SourceName: z.string(), Name: z.string(), URL: z.string() });
+  for (const raw of Array.isArray(result.Reference) ? result.Reference : []) {
+    const id = z.object({ ReferenceNumber: z.int() }).safeParse(raw);
+    if (!id.success) continue;
+    const key = id.data.ReferenceNumber;
+    if (seen.has(key)) {
+      deposits.delete(key);
+      continue;
+    }
+    seen.add(key);
+    const ref = reference.safeParse(raw);
+    if (!ref.success || ref.data.Name.trim().toLowerCase() !== record.Title.trim().toLowerCase()) continue;
+    const { SourceName, URL } = ref.data;
+    if (SourceName === "CAMEO Chemicals" && /^https:\/\/cameochemicals\.noaa\.gov\/chemical\/\d+\/?$/.test(URL))
+      deposits.set(key, "NOAA CAMEO via PubChem · " + URL.split("/").filter(Boolean).pop());
+    if (SourceName === "ILO-WHO International Chemical Safety Cards (ICSCs)" &&
+        /^https:\/\/chemicalsafety\.ilo\.org\/dyn\/icsc\/showcard\.display\?p_card_id=\d{4}$/.test(URL))
+      deposits.set(key, "ILO-WHO ICSC via PubChem · " + URL.slice(-4));
+  }
   const found: Citation[] = [];
   function visit(raw: unknown, depth: number) {
     const parsed = annotations.safeParse(raw);
@@ -263,7 +296,11 @@ export async function pubchemSafety(record: Compound, read = retrieve): Promise<
     const section = parsed.data;
     const heading = section.TOCHeading;
     for (const entry of section.Information ?? []) {
-      const kind = incompatibilityHeadings.has(heading) ? "incompatibility"
+      const key = entry.ReferenceNumber;
+      const attribution = key === undefined ? undefined : deposits.get(key);
+      if (key !== undefined && seen.has(key) && !attribution &&
+          ["Reactivity Profile", "Chemical Dangers"].includes(heading)) continue;
+      const kind = incompatibilityHeadings.has(heading) || (heading === "Chemical Dangers" && attribution) ? "incompatibility"
         : heading === "GHS Classification" && entry.Name === "GHS Hazard Statements" ? "hazard" : null;
       if (!kind) continue;
       for (const line of (entry.Value?.StringWithMarkup ?? []).slice(0, 18)) {
@@ -274,7 +311,7 @@ export async function pubchemSafety(record: Compound, read = retrieve): Promise<
         if (found.filter((item) => item.kind === kind && item.excerpt.toUpperCase().startsWith(group)).length >= 3) continue;
         if (found.some((item) => item.excerpt === excerpt)) continue;
         found.push({
-          source: "PubChem", kind, title: record.Title + " · " + heading,
+          source: "PubChem", kind, title: [record.Title, attribution, heading].filter(Boolean).join(" · "),
           url: pubchem + "/compound/" + record.CID + "#" + encodeURIComponent(heading), excerpt,
         });
       }
