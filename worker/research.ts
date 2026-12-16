@@ -17,7 +17,7 @@ function literatureRecords(body:string, names:string[]):RecordNote[] {
     const pair = names.map(terms);
     const sentence = abstract.split(/(?<=[.!?])\s+/).find(line =>
       line.length <= 850 && pair.every(name => terms(line).includes(name)) &&
-      /\b(react(?:s|ed|ion|ivity)|incompatib\w*|precipitat\w*|neutraliz\w*)\b/i.test(line));
+      /\b(react(?:s|ed|ion|ivity)?|incompatib\w*|precipitat\w*|neutraliz\w*)\b/i.test(line));
     if (!sentence && !pair.every(name => terms(item.title).includes(name))) return [];
     // Only an explicit observation with both substances as the subjects is
     // eligible for automated interpretation. Other excerpts are reviewer leads.
