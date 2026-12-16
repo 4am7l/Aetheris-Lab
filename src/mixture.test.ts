@@ -53,8 +53,9 @@ it("retains the qualitative concern when conditions are incomplete and respects 
   expect(result.verdict).toBe("potential");
   expect(result.narrative.missing.en).toContain("A · quantity");
   const limited=assessMixture(data,{...report,autonomous:{limited:true,limitations:[]}},evidence);
-  expect(limited.verdict).toBe("insufficient");
+  expect(limited.verdict).toBe("potential");
   expect(limited.support).toBe("interaction");
+  expect(allowed(limited,true,"potential",true)).toBe(false);
   expect(allowed(limited,true,"incompatible",true)).toBe(false);
 });
 it("does not resolve unknowns, contradictory identifiers or unsupported calculations by guessing",()=>{
