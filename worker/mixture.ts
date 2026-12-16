@@ -78,7 +78,10 @@ export function assessMixture(input:RequestInput, report:PreliminaryReport, evid
     if (e.source==="PubChem") {
       const self=e.solution==="A"?a:b;
       const expected="https://pubchem.ncbi.nlm.nih.gov/compound/"+self.cid+"#";
-      if (!e.url.startsWith(expected) || !e.title.endsWith("Hazardous Reactivities and Incompatibilities")) return false;
+      const cameo = /^https:\/\/cameochemicals\.noaa\.gov\/chemical\/\d+\/?$/.test(e.url) &&
+        e.title.startsWith("CAMEO Chemicals (via PubChem) · ") &&
+        /(?:Reactivity Profile|Hazardous Reactivities and Incompatibilities)$/.test(e.title);
+      if (!cameo && (!e.url.startsWith(expected) || !e.title.endsWith("Hazardous Reactivities and Incompatibilities"))) return false;
       const match=/^incompatible with ([^.;]+)\.?$/i.exec(e.excerpt);
       return !!match && match[1].split(/,| and /i).some(token=>aliases.has(normalize(token)));
     }
