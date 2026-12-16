@@ -97,8 +97,9 @@ export function assessMixture(input:RequestInput, report:PreliminaryReport, evid
   if(model) sources.push(...model.references.map(source));
   const scoped=pair.length>0 && !incomplete && !report.autonomous?.limited &&
     [input.a,input.b].every(s=>s.solvent==="Water" && s.state==="Liquid" && Number(s.concentration)>0 && Number(s.quantity)>0);
-  const verdict=report.autonomous?.limited || unresolved?"insufficient":scoped?"incompatible":
-    interaction?"potential":incomplete?"insufficient":"indeterminate";
+  // A limited execution does not invalidate already verified qualitative warnings.
+  const verdict=unresolved?"insufficient":scoped?"incompatible":
+    interaction?"potential":(report.autonomous?.limited || incomplete)?"insufficient":"indeterminate";
   const support=interaction?"interaction":model?"model":"insufficient";
   const outcome=aqueousPair?both(
     scoped?"Acid–base neutralization is expected, with heat release. The extent depends on the actual composition and amounts.":
