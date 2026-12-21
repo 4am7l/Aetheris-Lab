@@ -111,8 +111,8 @@ export function SolutionCard({
       id={"input-" + letter + "-" + key}
       fullWidth
       label={label}
-      value={form[key]}
-      required
+      value={numeric && key !== "temperature" && form[key] === unknown ? "" : form[key]}
+      required={["name", "quantity", "concentration"].includes(key)}
       error={!!errors[key]}
       helperText={errors[key]}
       onChange={(e) => update(key, e.target.value)}
@@ -120,7 +120,7 @@ export function SolutionCard({
         htmlInput: { inputMode: numeric ? "decimal" : "text", maxLength: 200 },
         input: {
           endAdornment:
-            key === "name" ? undefined : (
+            ["name", "quantity", "concentration"].includes(key) ? undefined : (
               <InputAdornment position="end">
                 <Button
                   className="unknown-action"
@@ -146,7 +146,7 @@ export function SolutionCard({
   ) => (
     <TextField
       fullWidth
-      select
+      select required={["unit", "quantityUnit", "state"].includes(key)}
       label={label}
       value={form[key]}
       onChange={(e) => update(key, e.target.value as Solution[K])}
@@ -384,7 +384,7 @@ export function SolutionCard({
                 }))}>
                 {solventOptions.map((option) => <option key={option} value={option}>{solventLabels[option][language]}</option>)}
               </TextField>
-              {selectedSolvent === "Other" && <TextField id={`input-${letter}-custom-solvent`} fullWidth required
+              {selectedSolvent === "Other" && <TextField id={`input-${letter}-custom-solvent`} fullWidth
                 label={t("customSolvent")} value={customSolvent} error={Boolean(errors.customSolvent)} helperText={errors.customSolvent}
                 slotProps={{ htmlInput: { maxLength: 200, dir: "auto" } }}
                 onChange={(event) => setForm((current) => ({ ...current, solvent: "Other", customSolvent: event.target.value }))} />}
@@ -400,7 +400,7 @@ export function SolutionCard({
                 <option value={notApplicable}>{t("notApplicable")}</option>
                 <option value="manual">{t("enterPh")}</option>
               </TextField>
-              {phStatus === "manual" && <TextField id={`input-${letter}-ph`} fullWidth required
+              {phStatus === "manual" && <TextField id={`input-${letter}-ph`} fullWidth
                 label={t("preMixingPh")} value={form.ph} error={Boolean(errors.ph)}
                 helperText={errors.ph && t("phInvalid")}
                 slotProps={{ htmlInput: { inputMode: "decimal", maxLength: 64 } }}

@@ -72,6 +72,12 @@ function enterSolution(letter: "A" | "B", name: string) {
   fireEvent.change(within(dialog).getByRole("textbox", { name: en.name }), {
     target: { value: name },
   });
+  for (const [field,value] of Object.entries({formula:"H2O", concentration:"1",quantity:"10"})) {
+    fireEvent.change(dialog.querySelector("#input-"+letter+"-"+field)!, {target:{value}});
+  }
+  for (const [label,value] of [[en.unit,"mol/L"],[en.quantityUnit,"mL"],[en.state,"Liquid"]]) {
+    fireEvent.change(within(dialog).getByRole("combobox",{name:label}),{target:{value}});
+  }
   return dialog;
 }
 
@@ -131,8 +137,8 @@ describe("real submission", () => {
       headers: { "Content-Type": "application/json" },
     });
     expect(JSON.parse(request?.body as string)).toEqual({
-      a: { ...blankSolution, name: "Sample A", ph: "Unknown" },
-      b: { ...blankSolution, name: "Sample B", ph: "Unknown" },
+      a: { ...blankSolution, concentration: "1", unit: "mol/L", quantity: "10", quantityUnit: "mL", state: "Liquid", formula:"H2O", name: "Sample A", ph: "Unknown" },
+      b: { ...blankSolution, concentration: "1", unit: "mol/L", quantity: "10", quantityUnit: "mL", state: "Liquid", formula:"H2O", name: "Sample B", ph: "Unknown" },
       conditions: "Room temperature",
     });
     expect(
@@ -223,6 +229,12 @@ describe("real submission", () => {
     fireEvent.click(within(card).getByRole("button", { name: ar.manual }));
     const dialog = within(screen.getByRole("dialog"));
     fireEvent.change(dialog.getByRole("textbox", { name: ar.name }), { target: { value: "عيّنة" } });
+    for (const [key,value] of Object.entries({formula:"H2O",quantity:"10",concentration:"1"})) {
+      fireEvent.change(document.getElementById("input-A-"+key)!,{target:{value}});
+    }
+    for (const [name,value] of [[ar.unit,"mol/L"],[ar.quantityUnit,"mL"],[ar.state,"Liquid"]]) {
+      fireEvent.change(dialog.getByRole("combobox",{name}),{target:{value}});
+    }
     const solvent = dialog.getByRole<HTMLSelectElement>("combobox", { name: ar.solvent });
     expect([...solvent.options].map(({ text }) => text)).toEqual(["الماء", "غير مخفّف", "نقي", "غير معروف", "أخرى"]);
     fireEvent.change(solvent, { target: { value: "Other" } });
@@ -260,6 +272,7 @@ describe("real submission", () => {
     const dialog = enterSolution("A", "Sample A");
     const quantity = within(dialog).getByRole("textbox", { name: en.quantity });
     fireEvent.change(quantity, { target: { value: "1" } });
+    fireEvent.change(within(dialog).getByRole("combobox", {name:en.quantityUnit}), {target:{value:"Unknown"}});
     fireEvent.click(within(dialog).getByRole("button", { name: en.confirm }));
     expect(screen.getByText("Choose a quantity unit.")).toBeTruthy();
     expect(fetchMock).not.toHaveBeenCalled();

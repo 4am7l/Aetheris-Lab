@@ -8,7 +8,7 @@ import dilutionBenchmark from "../tests/fixtures/methanol-dilution.json";
 import { testDatabase } from "../tests/d1";
 
 const collection = "/api/requests";
-const sample = { ...blankSolution, name: "Documented sample" };
+const sample = { ...blankSolution, concentration: "1", unit: "mol/L", quantity: "10", quantityUnit: "mL", state: "Liquid", formula: "H2O", name: "Documented sample" };
 const input = { a: sample, b: { ...sample, name: "عينة ثانية" }, conditions: "" };
 const jsonHeaders = { "Content-Type": "application/json" };
 let db: DatabaseSync;
@@ -187,7 +187,7 @@ describe("public request API", () => {
     { ...input, a: { ...input.a, concentration: "0x10", unit: "g/L" } },
     { ...input, a: { ...input.a, concentration: "101", unit: "% v/v" } },
     { ...input, b: { ...input.b, cas: "64-17-6" } },
-    { ...input, b: { ...input.b, quantity: "0.5" } },
+    { ...input, b: { ...input.b, quantity: "0.5", quantityUnit:"Unknown" } },
     { ...input, b: { ...input.b, temperature: "-274" } },
     { ...input, b: { ...input.b, notes: "x".repeat(2001) } },
     { a: input.a, conditions: "" },
@@ -260,16 +260,16 @@ const wrongPassword = "Test only: incorrect password! 42";
 const nativePasswordComparison = vi.fn(timingSafeEqual);
 const approvalNotes = "Private laboratory review notes";
 const reviewedWaste = {
-  classifications: ["Undetermined"],
+  classifications: ["Aqueous waste"],
   justification: { en: "The reviewer found insufficient evidence for the proposed mixture.", ar: "وجد المراجع أن أدلة الخليط المقترح غير كافية." },
   hazards: { en: "Mixture hazard characteristics remain undetermined.", ar: "تظل خصائص خطورة الخليط غير محدّدة." },
   limitations: { en: "A formulation-specific review is needed.", ar: "يلزم تقييم خاص بالتركيبة." },
   missingInformation: { en: "Mixture-specific evidence is needed.", ar: "يلزم تقديم أدلة خاصة بالخليط." },
-  referenceIds: [], mixtureSources: [], attestation: true,
+  referenceIds: [], mixtureSources: [{title:"Fixture formulation",url:"https://example.org/reviewed-mixture"}], attestation: true,
 };
 const documented = {
-  a: { ...blankSolution, name: "Glycerol", formula: "C3H8O3", notes: "Private sample note" },
-  b: { ...blankSolution, name: "Unknown", formula: "H2O", cas: "7732-18-5" },
+  a: { ...blankSolution, concentration: "1", unit: "mol/L", quantity: "10", quantityUnit: "mL", state: "Liquid", name: "Glycerol", formula: "C3H8O3", notes: "Private sample note" },
+  b: { ...blankSolution, concentration: "1", unit: "mol/L", quantity: "10", quantityUnit: "mL", state: "Liquid", name: "Water", formula: "H2O", cas: "7732-18-5" },
   conditions: "Private conditions",
 };
 
@@ -393,7 +393,7 @@ describe("assessment and reviewer workflow", () => {
         if (url.pathname.includes("/compound/name/")) {
           await onLookup?.();
           const glycerol = url.pathname.includes("/Glycerol/");
-          if (!glycerol && !url.pathname.includes("/7732-18-5/")) return new Response(null, { status: 404 });
+          if (!glycerol && !url.pathname.includes("/7732-18-5/") && !url.pathname.includes("/Water/")) return new Response(null, { status: 404 });
           return Response.json({ PropertyTable: { Properties: [
             glycerol ? { CID: 753, Title: "Glycerol", MolecularFormula: "C3H8O3" }
               : { CID: 962, Title: "Water", MolecularFormula: "H2O" },
@@ -749,7 +749,7 @@ describe("assessment and reviewer workflow", () => {
         ] },
       }] });
     });
-    const response = await post(dilutionBenchmark);
+    const response = await post({ ...dilutionBenchmark, b: {...dilutionBenchmark.b, concentration:"100",unit:"% w/w",quantity:"475",quantityUnit:"mL"} });
     expect(response.status).toBe(201);
     const receipt = await response.json();
 
@@ -813,7 +813,7 @@ describe("assessment and reviewer workflow", () => {
         ...review, result: { ...review.result, scientificSections: [{ ...section, referenceIds: [randomUUID()] }] },
       })).status).toBe(400);
       expect((await adminCall(path + "/decision", {
-        ...review, result: { ...review.result, scientificSections: [{ ...section, ar: "" }] },
+        ...review, result: { ...review.result, scientificSections: [{ ...section, ar: "x".repeat(1201) }] },
       })).status).toBe(400);
       expect((await (await track(receipt)).json()).result).toBeUndefined();
       expect((await adminCall(path + "/decision", review)).status).toBe(200);
@@ -882,7 +882,7 @@ describe("assessment and reviewer workflow", () => {
     expect(JSON.stringify(published)).not.toContain(approvalNotes);
   });
 
-  it.each(["modeled/categories", "reviewer-sourced/category"])("approves %s only with verified waste support", async (mode) => {
+  it.each(["modeled/categories", "reviewer-sourced/category", "unsupported joint verdict"])("approves %s only with verified waste support", async (mode) => {
     const sourceFetch = mockFetch.getMockImplementation()!;
     mockFetch.mockImplementation((resource, options) => {
       const url = new URL(String(resource));
@@ -928,14 +928,32 @@ describe("assessment and reviewer workflow", () => {
     expect(referenceIds).toHaveLength(5);
 
     const mixtureSource = { title: "Reviewer test fixture for the exact formulation", url: "https://example.org/formulation-study" };
-    const waste = { ...reviewedWaste, referenceIds, classifications: ["Aqueous waste", "Inorganic waste"],
+    const waste = { ...reviewedWaste, mixtureSources: [], referenceIds, classifications: ["Aqueous waste", "Inorganic waste"],
       justification: { en: "Reviewer verified the reported composition and edited this section.", ar: "تحقق المراجع من التركيبة وحرّر هذا القسم." } };
     const result = { mixture:{verdict:"insufficient",narrative:detail.report.mixture.narrative,confirmed:true}, classification: "Insufficient information", conditions: "Documented conditions", hazards: [],
       incompatibilities: [], storage: "Not assessed", container: "Not assessed", limitations: ["Mixture scope"],
       evidenceIds: [detail.evidence[0].id], externalSources: [], attestation: true };
+    if (mode === "unsupported joint verdict") {
+      const body = { runId: detail.run.id, decision: "Approved", notes: approvalNotes, result: {
+        ...result, classification: "Compatible under documented conditions",
+        mixture: { verdict: "compatible", confirmed: true, narrative: {outcome:{en:"Verified safe", ar:null}} },
+        wasteAssessment: waste,
+      }};
+      expect((await adminCall(path + "/decision", body)).status).toBe(200);
+      const receiptResult = (await (await track(receipt)).json()).result;
+      expect(receiptResult).toMatchObject({ classification:"Insufficient information",
+        mixture:{verdict:"insufficient",support:"insufficient",narrative:{outcome:{en:"",ar:""}}} });
+      expect(JSON.stringify(receiptResult)).not.toContain("Verified safe");
+      return;
+    }
     const decide = (wasteAssessment?: unknown) => adminCall(path + "/decision", {
       runId: detail.run.id, decision: "Approved", notes: approvalNotes, result: { ...result, wasteAssessment },
     });
+    for (const patch of [{storage:" "},{container:null},{attestation:false},{mixture:{...result.mixture,confirmed:false}}]) {
+      expect((await adminCall(path+"/decision", {runId:detail.run.id,decision:"Approved",notes:approvalNotes,
+        result:{...result,wasteAssessment:waste,...patch}})).status).toBe(400);
+    }
+    expect((await decide({ ...waste, classifications: ["Undetermined"] })).status).toBe(400);
     expect((await decide()).status).toBe(400);
     expect((await decide({ ...waste, attestation: false })).status).toBe(400);
     expect((await decide({ ...waste, referenceIds: [...referenceIds, randomUUID()] })).status).toBe(400);
@@ -976,13 +994,16 @@ describe("assessment and reviewer workflow", () => {
     expect((await (await adminCall(path)).json()).report).toEqual(legacyReport);
     expect((await adminCall(path + "/decision", {
       runId: generated.run.id, decision: "Approved", notes: approvalNotes,
-      result: { classification: "Insufficient information", conditions: "Legacy assessment", hazards: [], incompatibilities: [],
-        storage: "Not assessed", container: "Not assessed", limitations: ["Manual review"], evidenceIds: [generated.evidence[0].id],
-        externalSources: [], attestation: true },
+      result: { eligibilityConfirmed:true, wasteAssessment: {
+        classifications: ["Aqueous waste"], attestation: true, mixtureSources: reviewedWaste.mixtureSources,
+      }, conditions: null, hazards: null, externalSources: [{title:"",url:""}],
+        storage: "Reviewed storage", container: "Reviewed container", evidenceIds: [],
+        attestation: true },
     })).status).toBe(200);
     const published = await (await track(receipt)).json();
-    expect(published).toMatchObject({ status: "Approved", result: { conditions: "Legacy assessment" } });
-    expect(published.result).not.toHaveProperty("wasteAssessment");
+    expect(published).toMatchObject({ status: "Approved", result: { conditions: "Not assessed" } });
+    expect(published.result.sources).toEqual(reviewedWaste.mixtureSources);
+    expect(published.result.wasteAssessment.sources).toEqual(published.result.sources);
     await scheduled();
     expect(await (await track(receipt)).json()).toEqual(published);
   });

@@ -54,7 +54,7 @@ async function fixture() {
   db.prepare("INSERT INTO institution_labs VALUES(?,?,?,?,?)").run(lab, org, dept, "مختبر التحقق", "Verification Laboratory");
   db.prepare(`INSERT INTO institution_memberships(id,institution_id,lab_id,role,token_hash,invitation_hash,invite_expires_at,created_at,created_by,accepted_at)
      VALUES(?,?,?,'lab-manager',?,?,'2999-01-01',?,'local fixture',?)`).run(actor, org, lab, hash("membership:" + manager), hash("fixture:" + manager), now, now);
-  const water = { name: "Water", formula: "H2O", cas: "7732-18-5", concentration: "Unknown", unit: "Unknown",
+  const water = { name: "Water", formula: "H2O", cas: "7732-18-5", concentration: "100", unit: "% w/w",
     solvent: "Water", state: "Liquid", temperature: "25", quantity: "100", quantityUnit: "mL", notes: "", source: "Manual entry" };
   const silverNitrate = { ...water, name: "Silver nitrate", formula: "AgNO3", cas: "7761-88-8", concentration: "0.1", unit: "mol/L" };
   const receipt = await post("/api/requests", { a: silverNitrate, b: { ...water, quantity: "200" }, conditions: "" });

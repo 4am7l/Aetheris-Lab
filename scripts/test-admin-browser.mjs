@@ -33,7 +33,7 @@ async function fixture() {
   const health = await (await fetch(worker + "/api/health")).json();
   assert.equal(health.agent, "disabled");
   assert.equal(health.review, true);
-  const water = { name: "Water", formula: "H2O", cas: "7732-18-5", concentration: "Unknown", unit: "Unknown",
+  const water = { name: "Water", formula: "H2O", cas: "7732-18-5", concentration: "100", unit: "% w/w",
     state: "Liquid", solvent: "Water", temperature: "25", quantity: "250", quantityUnit: "mL",
     notes: "", source: "Manual entry" };
   const submission = await fetch(worker + "/api/requests", {

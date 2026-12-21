@@ -29,7 +29,7 @@ const foreignManagerToken = "1".repeat(64);
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const solution = { ...blankSolution, name: "Sodium chloride", cas: "7647-14-5", formula: "NaCl", quantity: "250", quantityUnit: "mL",
   concentration: "0.1", unit: "mol/L", solvent: "Water", state: "Liquid", temperature: "25" };
-const water = { ...blankSolution, name: "Water", cas: "7732-18-5", formula: "H2O", quantity: "0.5", quantityUnit: "L",
+const water = { ...blankSolution, concentration: "100", unit: "% w/w", name: "Water", cas: "7732-18-5", formula: "H2O", quantity: "0.5", quantityUnit: "L",
   solvent: "Water", state: "Liquid", temperature: "25" };
 const scenarioMeta = { assumptions: "Measured baseline and documented comparison", references: [{ title: "Fixture documented evidence" }] };
 const actualDate = "2025-06-01";
@@ -764,7 +764,7 @@ describe("fixed source reference rates", () => {
     for (const [patch, status] of [
       [{ formula: "AgNO3", concentration: "0.2", quantity: "100", quantityUnit: "mL" }, "not-applicable"],
       [{ formula: "AgNO3", concentration: "0.1", quantity: "100", quantityUnit: "g" }, "volume-unavailable"],
-      [{ formula: "AgNO3", concentration: "0.1", quantity: "Unknown", quantityUnit: "Unknown" }, "volume-unavailable"],
+      [{ formula: "AgNO3", concentration: "0.1", quantity: "1", quantityUnit: "kg" }, "volume-unavailable"],
       [{ formula: "H2O", concentration: "0.1", quantity: "100", quantityUnit: "mL" }, "not-applicable"],
     ]) {
       const receipt = await submit("Silver nitrate", { cas: "7761-88-8", unit: "mol/L", solvent: "Water", state: "Liquid", ...(patch as object) });

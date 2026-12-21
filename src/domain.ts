@@ -186,19 +186,30 @@ export const publicInputSchema = requestInputSchema.strict().extend({
 export const submissionSolutionSchema = z.preprocess((input) => {
   if (!input || typeof input !== "object" || Array.isArray(input)) return input;
   const fields = { ...input } as Record<string, unknown>;
+  for (const [key, fallback] of Object.entries({
+    formula: unknown, cas: unknown, temperature: unknown, solvent: unknown, notes: "", source: "Manual entry",
+    ph: undefined, purity: undefined, customSolvent: undefined, customClassification: undefined, classifications: undefined,
+  })) {
+    const value = fields[key];
+    if (value == null || (typeof value === "string" && !value.trim())) fields[key] = fallback;
+  }
   for (const field of ["concentration", "quantity", "temperature"]) {
     if (typeof fields[field] === "string") fields[field] = localDecimal(fields[field]);
   }
   return fields;
 }, publicSolutionSchema.superRefine((value, ctx) => {
-  if (value.solvent === "Other" && !value.customSolvent) {
-    ctx.addIssue({ code: "custom", path: ["customSolvent"], message: "Enter the solvent name or select Unknown." });
+  for (const field of ["name", "concentration", "quantity", "state"] as const) {
+    if (value[field].toLowerCase() === "unknown") ctx.addIssue({ code: "custom", path: [field], message: field + " is required." });
+  }
+  if ([value.formula, value.cas].every(v => v.toLowerCase() === "unknown")) {
+    ctx.addIssue({ code: "custom", path: ["formula"], message: "Enter a chemical formula or CAS number." });
   }
   if (value.classifications?.includes("Unknown") && value.classifications.length > 1) {
     ctx.addIssue({ code: "custom", path: ["classifications"], message: "Select Unknown or provide your declared classifications." });
   }
 }));
 export const submissionInputSchema = requestInputSchema.strict().extend({
+  conditions: z.string().max(3000).nullish().transform(v => v ?? ""),
   a: submissionSolutionSchema,
   b: submissionSolutionSchema,
 });

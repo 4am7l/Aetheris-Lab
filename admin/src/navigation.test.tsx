@@ -205,7 +205,7 @@ it("reviews independent declarations and submits corrected bilingual scientific 
   const arabic = reviewTextbox(/Overall chemical safety assessment · العربية/);
   expect(arabic.getAttribute("dir")).toBe("rtl");
   fireEvent.change(arabic, { target: { value: "ظل تصنيف السلامة غير محسوم بعد المراجعة." } });
-  for (const key of ["reviewerNotes", "documentedConditions", "storageAssessment", "containerAssessment", "limitations"] as const) {
+  for (const key of ["reviewerNotes", "storageAssessment", "containerAssessment"] as const) {
     fireEvent.change(reviewTextbox(adminText(key)), { target: { value: "Reviewer assessment." } });
   }
   const citations = screen.getByRole("group", { name: adminText("evidenceSelection") });
@@ -226,13 +226,22 @@ it("reviews independent declarations and submits corrected bilingual scientific 
   expect(wasteArabic.getAttribute("dir")).toBe("rtl");
   fireEvent.change(wasteArabic, { target: { value: "تأكد المراجع من فئات النفايات في المرجع." } });
   expect(verified.checked).toBe(false);
+  fireEvent.click(screen.getByLabelText(adminText("verifyEligibility")));
   fireEvent.click(screen.getByRole("checkbox", { name: adminText("reviewAttestation") }));
   fireEvent.click(screen.getByRole("button", { name: adminText("publishConfirm") }));
   expect(approval).not.toHaveBeenCalled();
   expect(screen.getByText(adminText("verifyWaste"))).toBeTruthy();
   expect((reviewTextbox(adminText("reviewerNotes")) as HTMLTextAreaElement).value).toBe("Reviewer assessment.");
+  const publish = screen.getByRole<HTMLButtonElement>("button", { name: adminText("publishConfirm") });
+  expect(publish.disabled).toBe(true);
   fireEvent.click(verified);
-  fireEvent.click(screen.getByRole("button", { name: adminText("publishConfirm") }));
+  expect(publish.disabled).toBe(false);
+  fireEvent.change(reviewTextbox(adminText("storageAssessment")), {target:{value:" "}});
+  expect(publish.disabled).toBe(true);
+  expect(screen.getByText(adminText("storageRequired"))).toBeTruthy();
+  fireEvent.change(reviewTextbox(adminText("storageAssessment")), {target:{value:"Reviewer assessment."}});
+  expect(publish.disabled).toBe(false);
+  fireEvent.click(publish);
   await waitFor(() => expect(approval).toHaveBeenCalledWith(expect.objectContaining({
     runId: request.run?.id,
     decision: "Approved",
@@ -441,7 +450,7 @@ it.each(["http", "network"])("shows a retryable %s failure during navigation", a
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("explains missing main references independently of waste citations and preserves input on correction", async () => {
+it("accepts an explicitly designated study without requiring duplicate citation entry", async () => {
   const { ReviewForm } = await import("./ReviewForm");
   const submit = vi.fn();
   const id = crypto.randomUUID();
@@ -450,7 +459,7 @@ it("explains missing main references independently of waste citations and preser
     run: { id: crypto.randomUUID(), status: "completed", provider: "autonomous-gemini", model: null, failureCode: null },
     report: { identities: [], gaps: [], assessment: null, autonomous: { limited: true, limitations: [] },
       wasteAssessment: { classifications: ["Undetermined"], basis: "insufficient", supportedClassifications: [],
-        missing: [{ code: "identity" }], referenceIds: [id], hazardReferenceIds: [] } },
+        missing: [{ code: "identity" }], referenceIds: [], hazardReferenceIds: [] } },
     evidence: [{ id, source: "PubChem", solution: "A", kind: "identity", title: "Test citation",
       url: "https://pubchem.ncbi.nlm.nih.gov/compound/962", excerpt: "fixture", retrievedAt: createdAt }],
   };
@@ -466,12 +475,21 @@ it("explains missing main references independently of waste citations and preser
   fireEvent.click(screen.getByLabelText(adminText("wasteAttestation")));
   fireEvent.submit(form);
   expect(submit).not.toHaveBeenCalled();
-  expect(screen.getAllByText(adminText("publicationSource"))).toHaveLength(2);
-  const primary = screen.getByRole("group", { name: adminText("evidenceSelection") });
-  fireEvent.click(within(primary).getByRole("checkbox"));
+  expect(screen.getByText(adminText("referenceRequired"))).toBeTruthy();
+  expect(screen.getByText(adminText("classificationRequired"))).toBeTruthy();
+  fireEvent.click(screen.getByLabelText("Aqueous waste"));
+  fireEvent.click(screen.getByText(adminText("addReference")));
+  fireEvent.change(screen.getByLabelText(/Reference title/), {target:{value:"Formulation study"}});
+  fireEvent.change(screen.getByLabelText(/Reference URL/), {target:{value:"https://example.org/study"}});
+  expect(screen.queryByText(adminText("referenceRequired"))).toBeNull();
+  expect(form.querySelector("#review-errors")?.textContent).toContain(adminText("wasteMixtureEvidenceRequired"));
+  fireEvent.click(screen.getByText(/Use for waste classification/));
+  fireEvent.click(screen.getByLabelText(adminText("verifyEligibility")));
+  fireEvent.click(screen.getByLabelText(adminText("wasteAttestation")));
   fireEvent.submit(form);
-  expect(submit).toHaveBeenCalledTimes(1);
-  expect(submit.mock.calls[0][0].result).toMatchObject({ classification: "Insufficient information", evidenceIds: [id] });
+  expect(submit).toHaveBeenCalledOnce();
+  expect(submit.mock.calls[0][0].result.wasteAssessment.mixtureSources).toEqual(
+    [{title:"Formulation study",url:"https://example.org/study"}]);
 }, 600_000);
 
 it("distinguishes actionable response codes without rendering untrusted text", async () => {

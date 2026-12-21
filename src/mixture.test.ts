@@ -2,7 +2,7 @@ import { it, expect } from "vitest";
 import { blankSolution, publicInputSchema, type RequestInput } from "./domain";
 import { assessMixture } from "../worker/mixture";
 import { calculate } from "../worker/chemistry";
-import { allowed, groundedEdits, independentSource, mixtureReview } from "./mixture";
+import { allowed, publicationDecision, groundedEdits, independentSource, mixtureReview } from "./mixture";
 import type { Evidence, PreliminaryReport } from "./review";
 import benchmark from "../tests/fixtures/methanol-dilution.json";
 
@@ -106,4 +106,21 @@ it("binds a class warning to the opposite CID and never infers a specific reacti
   expect(check(hazard).sources).toContainEqual({title:hazard.title,url:hazard.url});
   expect(check({...hazard,url:evidence[0].url+"#GHS%20Classification"}).support).toBe("insufficient");
   expect(check({...hazard,excerpt:"H225: fixture"}).support).toBe("insufficient");
+});
+
+it("allows empty, null and single-language joint assessments without publishing unsupported claims", () => {
+  const {report,evidence}=fixture(input);
+  const proposal=assessMixture(input,report,evidence);
+  const conflict={...proposal,evidenceConflict:true};
+  for (const narrative of [null,undefined,{}, { outcome: null, uncertainty:{ar:""} }]) {
+    const blank=mixtureReview.parse({confirmed:true,narrative});
+    expect(groundedEdits(conflict,"insufficient",blank.narrative)).toBe(true);
+    expect(publicationDecision(conflict,false,"insufficient",blank.narrative,false).omitted).toBe(false);
+  }
+  const edits=mixtureReview.parse({confirmed:true,narrative:{outcome:{en:"Safe", ar:null}}}).narrative;
+  const safe=publicationDecision(conflict,false,"compatible",edits,true);
+  expect(safe).toMatchObject({verdict:"insufficient",supported:false,omitted:true,narrative:{outcome:{en:"",ar:""}}});
+  expect(publicationDecision(conflict,false,"insufficient",edits,true).narrative.outcome.en).toBe("");
+  const single=mixtureReview.parse({confirmed:true,narrative:{outcome:{en:"Incompatible."}}}).narrative;
+  expect(publicationDecision(proposal,false,"incompatible",single,false).narrative.outcome).toEqual({en:"Incompatible.",ar:""});
 });

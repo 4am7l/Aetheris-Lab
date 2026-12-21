@@ -40,10 +40,10 @@ export function ScientificSectionEditor({ request, sections, onChange }: {
       const label = scientificLabels[section.topic][language];
       return <fieldset className="request-fields admin-evidence admin-form" key={section.topic}>
         <legend>{label}</legend>
-        <TextField required fullWidth multiline label={label + " · English"} value={section.en}
+        <TextField fullWidth multiline label={label + " · English"} value={section.en}
           slotProps={{ htmlInput: { maxLength: scientificTextLimit, lang: "en", dir: "ltr" } }}
           onChange={(event) => update(section.topic, { en: event.target.value })} />
-        <TextField required fullWidth multiline label={label + " · العربية"} value={section.ar}
+        <TextField fullWidth multiline label={label + " · العربية"} value={section.ar}
           slotProps={{ htmlInput: { maxLength: scientificTextLimit, lang: "ar", dir: "rtl" } }}
           onChange={(event) => update(section.topic, { ar: event.target.value })} />
         {references.size > 0 && <details>

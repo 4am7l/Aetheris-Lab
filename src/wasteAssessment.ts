@@ -1,5 +1,6 @@
+import { independentSource } from "./mixture";
 import { z } from "zod";
-import { scientificReferenceIdSchema, scientificSourceSchema, scientificTextLimit } from "./scientificReport";
+import { omitBlankSources, scientificReferenceIdSchema, scientificSourceSchema, scientificTextLimit } from "./scientificReport";
 
 export const wasteSegregationCategories = [
   "Halogenated organic waste", "Non-halogenated organic waste", "Aqueous waste", "Acidic waste", "Alkaline waste",
@@ -15,8 +16,8 @@ export const wasteClassificationsSchema = z.array(z.enum(wasteClassifications)).
   .refine((values) => new Set(values).size === values.length && (values.length === 1 || !values.includes(undeterminedWaste)));
 
 export const wasteNarrativeFields = ["justification", "hazards", "limitations", "missingInformation"] as const;
-const narrative = z.string().trim().min(1).max(scientificTextLimit);
-const bilingual = z.strictObject({ en: narrative, ar: narrative });
+const narrative = z.string().trim().max(scientificTextLimit).nullish().transform(v => v ?? "");
+const bilingual = z.preprocess(v => v === "" || v == null ? {} : v, z.strictObject({ en: narrative, ar: narrative }));
 const wasteFields = z.strictObject({
   classifications: wasteClassificationsSchema,
   justification: bilingual,
@@ -26,8 +27,9 @@ const wasteFields = z.strictObject({
 });
 
 export const wasteReviewInputSchema = wasteFields.extend({
-  referenceIds: z.array(scientificReferenceIdSchema).max(20),
-  mixtureSources: z.array(scientificSourceSchema).max(5),
+  classifications: wasteClassificationsSchema.refine(values => !values.includes(undeterminedWaste)),
+  referenceIds: z.array(scientificReferenceIdSchema).max(20).nullish().transform(v => v ?? []),
+  mixtureSources: z.preprocess(omitBlankSources, z.array(scientificSourceSchema).max(5)).nullish().transform(v => v ?? []),
   attestation: z.literal(true),
 });
 export type WasteReviewInput = z.infer<typeof wasteReviewInputSchema>;
@@ -59,4 +61,18 @@ export function supportedWasteSelection(
   return draft !== undefined && draft.referenceIds.length > 0 &&
     draft.referenceIds.every((id) => referenceIds.includes(id)) &&
     classifications.every((value) => value !== undeterminedWaste && draft.supportedClassifications.includes(value));
+}
+
+// Only draft-linked sources may be reused implicitly for their verified
+// categories. A reviewer must explicitly designate any other mixture study.
+export function wasteEvidence(value: Omit<WasteReviewInput, "attestation">, draft: WasteDraft | undefined,
+  selected: string[], known: string[]) {
+  const ids = new Set(value.referenceIds);
+  if (draft && value.classifications.every(c => c !== undeterminedWaste && draft.supportedClassifications.includes(c))) {
+    for (const id of draft.referenceIds) if (selected.includes(id)) ids.add(id);
+  }
+  const referenceIds = [...ids];
+  const supported = supportedWasteSelection(value.classifications, referenceIds, draft) ||
+    value.mixtureSources.some(s => scientificSourceSchema.safeParse(s).success && independentSource(s.url, known));
+  return { referenceIds, supported };
 }

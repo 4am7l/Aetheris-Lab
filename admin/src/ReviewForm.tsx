@@ -1,4 +1,4 @@
-import { allowed, groundedEdits, baseClass, independentSource, keys, labels, mixtureFields, verdict, type Verdict } from "../../src/mixture";
+import { allowed, publicationDecision, baseClass, independentSource, keys, labels, mixtureFields, verdict, type Verdict } from "../../src/mixture";
 import Button from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
 import FormControlLabel from "@mui/material/FormControlLabel";
@@ -6,7 +6,7 @@ import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { finalResultSchema, type PublicResult } from "../../src/domain";
-import { needsWasteReview, reviewInputSchema, type AdminRequestDetail, type ReviewDecision } from "../../src/review";
+import { publicationSourceSchema, scientificReferences, reviewInputSchema, type AdminRequestDetail, type ReviewDecision } from "../../src/review";
 import { resultLabel } from "../../src/reviewText";
 import type { ScientificSectionInput } from "../../src/scientificReport";
 import { ScientificSectionEditor } from "./ScientificSectionEditor";
@@ -17,7 +17,7 @@ import { prepareWasteReview } from "./wasteText";
 import { useAdminText as useText } from "./text";
 import { useLanguage } from "../../src/text";
 import type { AdminTextKey } from "./i18n";
-import { supportedWasteSelection } from "../../src/wasteAssessment";
+import { wasteEvidence } from "../../src/wasteAssessment";
 import { reviewFailure } from "./api";
 import { Notice } from "../../src/ui";
 
@@ -81,15 +81,21 @@ export function ReviewForm({ request, busy, onSubmit, failure }: {
   const [selected, setSelected] = useState<string[]>(initial.selected);
   const [externalSources, setExternalSources] = useState<{ title: string; url: string }[]>([]);
   const [scientificSections, setScientificSections] = useState<ScientificSectionInput[]>(initial.sections);
-  const [wasteAssessment, setWasteAssessment] = useState(() => needsWasteReview(request.input, request.report)
-    ? prepareWasteReview(request) : undefined);
+  const [wasteAssessment, setWasteAssessment] = useState(() => prepareWasteReview(request));
   const [attestation, setAttestation] = useState(false);
-  const [attempted, setAttempted] = useState(false);
   const approval = decision === "Approved";
 
-  const independent=!!proposal && externalSources.some(s=>independentSource(s.url,
-    [...request.evidence,...proposal.sources,...(request.report?.research?.records??[])].map(e=>e.url)));
-  const supported=(v:Verdict)=>!!proposal && allowed(proposal,!!request.report?.autonomous?.limited,v,independent);
+  const references = scientificReferences(request.evidence, request.report?.calculation);
+  const known = [...references.values()].map(s => s.url);
+  const validSources = externalSources.filter(s => publicationSourceSchema.safeParse(s).success);
+  const independent = validSources.some(s => independentSource(s.url, [
+    ...known, ...(proposal?.sources ?? []).map(e => e.url), ...(request.report?.research?.records ?? []).map(e => e.url),
+  ]));
+  const limited = !!request.report?.autonomous?.limited;
+  const supported = (v: Verdict) => !!proposal && allowed(proposal, limited, v, independent);
+  const preview = proposal && narrative ? publicationDecision(proposal, limited, choice, narrative, independent) : undefined;
+  const fallback = preview ? !preview.supported : legacy !== "Insufficient information" && (!independent || limited);
+  const waste = wasteEvidence(wasteAssessment, request.report?.wasteAssessment, selected, known);
   function validate() {
     const items = (value: string) => value.split("\n").map((line) => line.trim()).filter(Boolean);
     const base = { runId: request.run?.id, decision, notes };
@@ -97,29 +103,33 @@ export function ReviewForm({ request, busy, onSubmit, failure }: {
       ...base,
       result: {
         ...fields, classification,
-        ...(proposal?{mixture:{verdict:choice,narrative,confirmed}}:{}),
+        ...(proposal?{mixture:{verdict:choice,narrative,confirmed}}:{eligibilityConfirmed:confirmed}),
         hazards: items(fields.hazards),
         incompatibilities: items(fields.incompatibilities),
-        limitations: proposal && narrative ? [narrative.uncertainty[lang]] : items(fields.limitations),
+        limitations: preview ? [preview.narrative.uncertainty[lang]] : items(fields.limitations),
         evidenceIds: selected, externalSources, attestation,
         ...(scientificSections.length ? { scientificSections } : {}),
         ...(wasteAssessment ? { wasteAssessment } : {}),
       },
     } : base);
-    const needsMixtureSource = approval && classification === "Compatible under documented conditions" && !externalSources.length;
     const errors = new Set<AdminTextKey>();
-    if (approval && !selected.length && !externalSources.length) errors.add("publicationSource");
-    if (approval && proposal && choice !== "insufficient" && !supported(choice)) errors.add("mixtureSourceRequired");
-    if (approval && proposal && narrative && !groundedEdits(proposal,choice,narrative)) errors.add("checkText");
-    if (approval && proposal && !confirmed) errors.add("verifyReport");
-    if (needsMixtureSource) errors.add("mixtureSourceRequired");
-    if (approval && wasteAssessment && !supportedWasteSelection(wasteAssessment.classifications,
-      wasteAssessment.referenceIds, request.report?.wasteAssessment) && !wasteAssessment.mixtureSources.length) {
-      errors.add("wasteMixtureEvidenceRequired");
+    if (approval) {
+      if (!confirmed) errors.add(proposal ? "verifyMixture" : "eligibilityRequired");
+      if (!selected.length && !validSources.length && !wasteAssessment.referenceIds.length &&
+          !wasteAssessment.mixtureSources.some(s => publicationSourceSchema.safeParse(s).success) &&
+          !scientificSections.some(s => s.referenceIds.length)) errors.add("referenceRequired");
+      if (!waste.supported) errors.add("wasteMixtureEvidenceRequired");
     }
     for (const { path } of parsed.error?.issues ?? []) {
-      if (path[0] === "runId") errors.add("checkRun");
+      if (path[0] === "notes") errors.add("notesRequired");
+      else if (path[1] === "references") errors.add("referenceRequired");
+      else if (path[1] === "eligibilityConfirmed") errors.add("eligibilityRequired");
+      else if (path[1] === "storage") errors.add("storageRequired");
+      else if (path[1] === "container") errors.add("containerRequired");
+      else if (path[2] === "classifications") errors.add("classificationRequired");
+      else if (path[0] === "runId") errors.add("checkRun");
       else if (path.includes("mixtureSources") || path.includes("externalSources")) errors.add("checkSource");
+      else if (path[2] === "confirmed") errors.add("verifyMixture");
       else if (path[1] === "attestation") errors.add("verifyReport");
       else if (path[1] === "wasteAssessment") errors.add(path[2] === "attestation" ? "verifyWaste" : "checkWaste");
       else if (path[1] === "scientificSections") errors.add("checkSections");
@@ -133,14 +143,11 @@ export function ReviewForm({ request, busy, onSubmit, failure }: {
   useEffect(() => {
     if (failure) form.current?.querySelectorAll("details").forEach(panel => { panel.open = true; });
   }, [failure]);
-  const issues = attempted ? validate().errors : [];
+  const {parsed, errors: issues} = validate();
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || !request.run) return;
-    const { parsed, errors } = validate();
-    setAttempted(true);
-    if (errors.length) event.currentTarget.querySelectorAll("details").forEach(panel => { panel.open = true; });
-    if (parsed.success && !errors.length) onSubmit(parsed.data);
+    if (parsed.success && !issues.length) onSubmit(parsed.data);
   }
 
   return (
@@ -154,7 +161,7 @@ export function ReviewForm({ request, busy, onSubmit, failure }: {
       }} onSubmit={submit} className="admin-form">
         <fieldset className="request-fields admin-form" disabled={busy}>
           <TextField select fullWidth label={t("reviewDecision")} value={decision}
-            onChange={(event) => { setDecision(event.target.value as ReviewDecision); setAttempted(false); }}>
+            onChange={(event) => { setDecision(event.target.value as ReviewDecision); }}>
             <MenuItem disabled={incomplete} value="Approved">{t("approveAction")}</MenuItem>
             <MenuItem value="Rejected">{t("rejectAction")}</MenuItem>
             <MenuItem value="Needs More Information">{t("moreInfoAction")}</MenuItem>
@@ -170,12 +177,11 @@ export function ReviewForm({ request, busy, onSubmit, failure }: {
                   onChange={e=>{setChoice(e.target.value as Verdict);setConfirmed(false);}}>
                   {verdict.options.map(v=><MenuItem key={v} disabled={!supported(v)} value={v}>{labels[v][lang==="ar"?1:0]}</MenuItem>)}
                 </TextField>
-                <p>{lang==="ar"?"يجب توثيق أي استنتاج أقوى بمصدر مستقل يخص التركيبتين في قسم المراجع أدناه.":"For a stronger claim, add an independent formulation-specific reference below. Review both language versions."}</p>
-                {!groundedEdits(proposal,choice,narrative) && <Notice kind="error">{lang==="ar"?
-                  "عدّل النتيجة باللغتين لتطابق التصنيف. استخدم وصفًا نوعيًا دون أرقام جديدة.":"Update both outcomes to match the decision. Keep edited statements qualitative without adding numbers."}</Notice>}
+                <p>{lang==="ar"?"يجب توثيق أي استنتاج أقوى بمصدر مستقل يخص التركيبتين في قسم المراجع أدناه. النصوص باللغتين اختيارية.":"For a stronger claim, add an independent formulation-specific reference below. Either language may be left blank."}</p>
+
                 <div className="mixture-edit">{keys.map(key=><div key={key}>
                   {(["en","ar"] as const).map(l=><label key={l}>{mixtureFields[key][lang==="ar"?1:0]} · {l==="ar"?"العربية":"English"}
-                    <textarea required rows={3} maxLength={1500} dir={l==="ar"?"rtl":"ltr"} lang={l}
+                    <textarea rows={3} maxLength={1500} dir={l==="ar"?"rtl":"ltr"} lang={l}
                       value={narrative[key][l]} onChange={event=>{
                         setNarrative({...narrative,[key]:{...narrative[key],[l]:event.target.value}});
                         setConfirmed(false);
@@ -183,7 +189,7 @@ export function ReviewForm({ request, busy, onSubmit, failure }: {
                   </label>)}
                 </div>)}</div>
                 <FormControlLabel control={<Checkbox checked={confirmed} onChange={(_,v)=>setConfirmed(v)}/>}
-                  label={lang==="ar"?"راجعت نتيجة الدمج باللغتين وتحققت من انطباق الأدلة على المادتين والظروف المحددة.":"I verified the joint assessment in both languages against the cited evidence and submitted conditions."}/>
+                  label={lang==="ar"?"راجعت نتيجة الدمج وتحققت من انطباق الأدلة على المادتين والظروف المحددة.":"I verified the joint assessment against the cited evidence and submitted conditions."}/>
               </> : <TextField select fullWidth label={t("resultClassification")} value={classification}
                 onChange={(event) => setClassification(event.target.value as PublicResult["classification"])}>
                 {finalResultSchema.shape.classification.options.filter(option =>
@@ -195,7 +201,7 @@ export function ReviewForm({ request, busy, onSubmit, failure }: {
                 const key = name as keyof Draft;
                 const list = key === "hazards" || key === "incompatibilities" || key === "limitations";
                 return <TextField key={name} fullWidth multiline label={proposal && key==="hazards" ? (lang==="ar"?"مخاطر المواد المنفردة":"Individual substance hazards") : t(fieldLabels[key])} value={value}
-                  required={key === "conditions" && classification === "Compatible under documented conditions"}
+                  required={key === "storage" || key === "container"}
                   helperText={list ? t("lineItems")
                     : (key === "storage" || key === "container") ? t("adminNotAssessed") : undefined}
                   slotProps={{ htmlInput: { maxLength: list ? 6000 : 2500 } }}
@@ -208,24 +214,27 @@ export function ReviewForm({ request, busy, onSubmit, failure }: {
                   {request.evidence.map((item) => (
                     <FormControlLabel key={item.id} label={<bdi>{item.solution} · {item.title}</bdi>}
                       control={<Checkbox disabled={selected.length >= 20 && !selected.includes(item.id)} checked={selected.includes(item.id)} onChange={(_, checked) => {
+                        setWasteAssessment(current => ({ ...current, attestation: false }));
                         setSelected((current) => checked ? [...current, item.id] : current.filter((id) => id !== item.id));}
                       } />} />
                   ))}
                 </fieldset>
               )}
-              {classification === "Compatible under documented conditions" &&
-                <Notice kind="warning">{t("mixtureSourceRequired")}</Notice>}
-              <ReviewerSources sources={externalSources} onChange={setExternalSources} />
+              {fallback && <Notice kind="warning">{t("unsupportedDecision")}</Notice>}
+              {!fallback && preview?.omitted && <Notice kind="warning">{t("omittedEdits")}</Notice>}
+              <ReviewerSources sources={externalSources} onChange={sources => { setExternalSources(sources); if (proposal) setConfirmed(false); }} />
               <ScientificSectionEditor request={request} sections={scientificSections} onChange={setScientificSections} />
-              {wasteAssessment && <WasteAssessmentEditor request={request} value={wasteAssessment} onChange={setWasteAssessment} />}
+              {wasteAssessment && <WasteAssessmentEditor request={request} publicationSources={validSources} supported={waste.supported} value={wasteAssessment} onChange={setWasteAssessment} />}
+              {!proposal && <FormControlLabel label={t("verifyEligibility")}
+                control={<Checkbox checked={confirmed} onChange={(_,checked)=>setConfirmed(checked)} />} />}
               <FormControlLabel label={t("reviewAttestation")}
                 control={<Checkbox checked={attestation} onChange={(_, checked) => setAttestation(checked)} />} />
             </>
           )}
-          {issues.length > 0 ? <Notice kind="error"><ul>{issues.map(key =>
+          {issues.length > 0 ? <Notice kind="error"><ul id="review-errors" aria-live="polite">{issues.map(key =>
             <li key={key}>{t(key)}</li>)}</ul></Notice> : failure ? <Notice kind="error">{t(reviewFailure(failure))}</Notice> : null}
           <div className="review-submit">
-            <Button type="submit" variant="contained" disabled={busy}>
+            <Button type="submit" variant="contained" disabled={busy || issues.length > 0} aria-describedby="review-errors">
               {busy ? t("loading") : t(approval ? "publishConfirm" : "saveDecision")}
             </Button>
           </div>

@@ -17,9 +17,9 @@ export function ReviewerSources({ sources, onChange, mixture = false }: {
     {sources.map((source, index) => (
       <fieldset key={index} className="request-fields admin-form">
         <legend>{t(mixture ? "wasteMixtureSources" : "externalReference")}</legend>
-        <TextField required fullWidth label={t("sourceTitle")} value={source.title}
+        <TextField fullWidth label={t("sourceTitle")} value={source.title}
           slotProps={{ htmlInput: { maxLength: 250 } }} onChange={(event) => update(index, "title", event.target.value)} />
-        <TextField required fullWidth type="url" label={t("sourceUrl")} value={source.url}
+        <TextField fullWidth type="url" label={t("sourceUrl")} value={source.url}
           slotProps={{ htmlInput: { maxLength: 1500 } }} onChange={(event) => update(index, "url", event.target.value)} />
         <Button type="button" onClick={() => onChange(sources.filter((_, position) => position !== index))}>
           {t("remove")}

@@ -17,7 +17,9 @@ export const mixtureFields = {
 } as const;
 export const keys = Object.keys(mixtureFields) as (keyof typeof mixtureFields)[];
 const text = z.string().trim().min(1).max(1500);
-const sentence = z.strictObject({ en: text, ar: text });
+const optionalPhrase = z.string().trim().max(1500).nullish().transform(v => v ?? "");
+const sentence = z.preprocess(v => v === "" || v == null ? {} : v,
+  z.strictObject({ en: optionalPhrase, ar: optionalPhrase }));
 const narrative = z.strictObject({
   outcome: sentence, explanation: sentence, hazards: sentence, action: sentence,
   uncertainty: sentence, missing: sentence,
@@ -31,7 +33,10 @@ export const baseClass = {
   indeterminate: "Conditional or context-dependent",
   insufficient: "Insufficient information",
 } as const;
-export const mixtureReview = z.strictObject({ verdict, narrative, confirmed: z.literal(true) });
+export const mixtureReview = z.strictObject({
+  verdict: verdict.nullish().transform(value => value ?? "insufficient"),
+  narrative: z.preprocess(value => value == null || value === "" ? {} : value, narrative),
+  confirmed: z.literal(true) });
 export type Narrative = z.infer<typeof narrative>;
 export const mixtureResult = z.strictObject({
   verdict, narrative,
@@ -66,14 +71,36 @@ export function independentSource(url: string, known: string[]) {
 // only in its original field, never accept a new numerical forecast from text.
 export function groundedEdits(proposal:Proposal, decision:Verdict, edits:Narrative) {
   for (const lang of ["en","ar"] as const) {
-    if (decision!==proposal.verdict && (decision==="compatible" || decision==="incompatible") &&
-      edits.outcome[lang].trim()===proposal.narrative.outcome[lang].trim()) return false;
     for (const key of keys) {
       const phrase=edits[key][lang].trim();
+      if (!phrase) continue;
+      if (decision !== proposal.verdict && key === "outcome" && phrase === proposal.narrative[key][lang].trim()) return false;
       if (phrase===proposal.narrative[key][lang].trim()) continue;
+      if (decision === "insufficient" && ["outcome","explanation"].includes(key)) return false;
       if (proposal.evidenceConflict && ["outcome","explanation","uncertainty"].includes(key)) return false;
       if (/\p{Nd}/u.test(phrase)) return false;
     }
   }
   return true;
+}
+
+// A review can omit either language. Never retain a draft conclusion after a
+// change of verdict or publish unsupported edits as a verified joint result.
+export function publicationDecision(proposal: Proposal, limited: boolean, decision: Verdict,
+  edits: Narrative, independent: boolean) {
+  const supported = allowed(proposal, limited, decision, independent);
+  const effective = supported ? decision : "insufficient";
+  const checked = narrative.parse({});
+  let omitted = false;
+  for (const key of keys) {
+    for (const lang of ["en","ar"] as const) {
+      const phrase = edits[key][lang].trim();
+      if (!phrase) continue;
+      const stale = effective !== proposal.verdict && phrase === proposal.narrative[key][lang].trim();
+      const candidate = { ...checked, [key]: { ...checked[key], [lang]: phrase } };
+      if (!supported || stale || !groundedEdits(proposal, effective, candidate)) omitted = true;
+      else checked[key][lang] = phrase;
+    }
+  }
+  return { verdict: effective, narrative: checked, omitted, supported };
 }

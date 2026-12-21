@@ -22,7 +22,7 @@ it("prefills an evidence-linked bilingual draft without confirming or submitting
   render(<ReviewForm request={request} busy={false} onSubmit={submit}/>);
   for(const value of [input.conditions,"A · Synthetic hazard",report.mixture.narrative.outcome.ar,report.mixture.narrative.outcome.en])
     expect(screen.getAllByDisplayValue(value).length).toBeGreaterThan(0);
-  const checked=screen.getAllByRole("checkbox",{checked:true});
+  const checked=screen.getAllByRole("checkbox",{checked:true}).filter(box=>box.closest("label")?.textContent!=="Undetermined");
   expect(checked.length).toBe(2);
   expect(checked.every(box=>box.closest("label")?.textContent?.includes("Fixture record"))).toBe(true);
   expect(submit).not.toHaveBeenCalled();

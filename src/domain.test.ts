@@ -55,10 +55,10 @@ describe("structured validation", () => {
 describe("pre-mixing solution declarations", () => {
   it("normalizes Arabic concentrations, temperatures and quantities for new submissions and preserves uncertainty", () => {
     const declaration = { ...solution, concentration: "٠٫٢", unit: "mol/L", temperature: "−٢٥", quantity: "٢٥٠", quantityUnit: "mL",
-      state: "Unknown", solvent: "Other", customSolvent: "ethanol and water", ph: "Not Applicable", classifications: ["Unknown"] };
+      state: "Liquid", formula: "H2O", solvent: "Other", customSolvent: "ethanol and water", ph: "Not Applicable", classifications: ["Unknown"] };
     expect(submissionSolutionSchema.parse(declaration)).toMatchObject({ concentration: "0.2", temperature: "-25", quantity: "250",
-      state: "Unknown", solvent: "Other", customSolvent: "ethanol and water", ph: "Not Applicable" });
-    expect(submissionSolutionSchema.safeParse({ ...declaration, customSolvent: undefined }).success).toBe(false);
+      state: "Liquid", formula: "H2O", solvent: "Other", customSolvent: "ethanol and water", ph: "Not Applicable" });
+    expect(submissionSolutionSchema.safeParse({ ...declaration, customSolvent: undefined }).success).toBe(true);
     expect(submissionSolutionSchema.safeParse({ ...declaration, classifications: ["Unknown", "Organic"] }).success).toBe(false);
     expect(submissionSolutionSchema.safeParse({ ...declaration, temperature: "−٢٧٣٫١٦" }).success).toBe(false);
     expect(submissionSolutionSchema.safeParse({ ...declaration, quantityUnit: "Unknown" }).success).toBe(false);
@@ -188,4 +188,15 @@ describe("server approval gate", () => {
     );
     expect(response.status).toBe(503);
   });
+});
+
+it("requires an identifier and all measured fields on new requests", () => {
+  const minimal = {name:"Water", concentration: "1", unit: "mol/L", quantity: "10", quantityUnit: "mL", state: "Liquid", temperature:null, solvent:"", notes:null};
+  for (const identity of [{formula:"H2O"}, {cas:"7732-18-5"}]) {
+    expect(submissionSolutionSchema.safeParse({...minimal,...identity}).success).toBe(true);
+  }
+  expect(submissionSolutionSchema.safeParse(minimal).success).toBe(false);
+  for (const key of ["name","concentration","unit","quantity","quantityUnit","state"]) {
+    expect(submissionSolutionSchema.safeParse({...minimal,formula:"H2O",[key]:"Unknown"}).success).toBe(false);
+  }
 });

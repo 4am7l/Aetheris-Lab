@@ -48,7 +48,7 @@ export function calculateDilution(input: DilutionInput): CalculationReport {
   else if (a.solvent !== water.cid) unsupported.push({ code: "solventUnsupported", side: "A" });
   if (b.solvent !== null && b.solvent !== water.cid) unsupported.push({ code: "solventUnsupported", side: "B" });
   if (b.quantity && b.quantity.value <= 0) unsupported.push({ code: "diluentQuantity", side: "B" });
-  if (b.concentration !== null) unsupported.push({ code: "diluentConcentration", side: "B" });
+  if (b.concentration !== null && !(input.b.unit === "% w/w" && Number(input.b.concentration) === 100)) unsupported.push({ code: "diluentConcentration", side: "B" });
   if (input.conditions.trim() || input.a.notes.trim() || input.b.notes.trim()) {
     unsupported.push({ code: "additionalContext" });
   }

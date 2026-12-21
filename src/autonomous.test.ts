@@ -17,8 +17,8 @@ import { onRequest } from "../admin/functions/api/admin/[[route]]";
 
 const files = readdirSync("migrations").filter(f => f.endsWith(".sql")).sort()
   .map(f => readFileSync("migrations/" + f, "utf8"));
-const sample = { a: { ...blankSolution, name: "Unknown", cas: "64-17-5", formula: "C2H6O" },
-  b: { ...blankSolution, name: "Water" }, conditions: "Synthetic evidence review only" };
+const sample = { a: { ...blankSolution, concentration: "1", unit: "mol/L", quantity: "10", quantityUnit: "mL", state: "Liquid", name: "Ethanol", cas: "64-17-5", formula: "C2H6O" },
+  b: { ...blankSolution, concentration: "1", unit: "mol/L", quantity: "10", quantityUnit: "mL", state: "Liquid", formula:"H2O", name: "Water" }, conditions: "Synthetic evidence review only" };
 const origin = "https://admin.example.test";
 let env: Env;
 let sql: DatabaseSync;
@@ -212,8 +212,8 @@ it("publishes only the reviewed autonomous draft through local D1 tracking", asy
       classification: "Insufficient information", hazards: [], incompatibilities: [], conditions: "Synthetic review",
       storage: "Not assessed", container: "Not assessed", limitations: ["Mixture evidence required"],
       evidenceIds: [detail.evidence[0].id], externalSources: [], attestation: true,
-      wasteAssessment: { classifications: ["Undetermined"], justification: narrative, hazards: narrative,
-        limitations: narrative, missingInformation: narrative, referenceIds: [], mixtureSources: [], attestation: true },
+      wasteAssessment: { classifications: ["Aqueous waste"], justification: narrative, hazards: narrative,
+        limitations: narrative, missingInformation: narrative, referenceIds: [], mixtureSources: [{title:"Fixture formulation",url:"https://example.org/reviewed-mixture"}], attestation: true },
     } };
     expect((await admin(other.path + "/decision", decision)).ok).toBe(false);
     expect((await admin(path + "/decision", {...decision,result:{...decision.result,mixture:undefined}})).status).toBe(400);
@@ -281,10 +281,12 @@ it("switches after PubChem without replay and keeps the scientifically validated
   await login();
   const log = await (await admin(path + "/activity")).json();
   expect(log.status).toBe("awaiting_human_review");
-  expect(log.usage).toMatchObject({ calls: 9, tokens: 700, requests: 4 });
+  expect(log.usage).toMatchObject({ calls: 9, tokens: 700, requests: 5 });
   expect(log.events).toContainEqual(expect.objectContaining({ kind: "model_reserved", provider: "groq",
     model: "openai/gpt-oss-120b" }));
-  expect(mock.mock.calls.filter(([u]) => u.includes("/property/"))).toHaveLength(1);
+  const lookups = mock.mock.calls.map(([url]) => url).filter(url => url.includes("/property/"));
+  expect(lookups).toHaveLength(2);
+  expect(new Set(lookups).size).toBe(2);
   const backup = mock.mock.calls.filter(([u]) => u.includes("api.groq.com")).map(([, init]) => String(init.body));
   expect(backup).toHaveLength(4);
   expect(backup[0]).toContain("pubchemIdentity");
@@ -339,7 +341,7 @@ it("closes an abandoned run after flag rollback without repeating operations", a
 
 it.each([true, false])("checks the declared deterministic model and leaves evidence gaps visible, eligible=%s", async eligible => {
   const input = eligible ? benchmark : { ...benchmark, a: { ...benchmark.a, name: "Ethanol", formula: "C2H6O", cas: "64-17-5" } };
-  const { path } = await submit(input);
+  const { path } = await submit({...input,b:{...input.b,concentration:"100",unit:"% w/w",quantity:"475",quantityUnit:"mL"}});
   const steps = ["a", "b"].map((side, i) => ({ id: "s" + (i + 1), capability: "inspect", input: side,
     dependencies: [], ...capabilities.inspect }));
   const plan = { research: { a: "none", b: "none" }, steps: [...steps,

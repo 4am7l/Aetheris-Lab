@@ -1,4 +1,5 @@
-import { mixtureReview, type Proposal } from "./mixture";
+import { baseClass, mixtureReview, type Proposal } from "./mixture";
+import { omitBlankSources } from "./scientificReport";
 import { z } from "zod";
 import type { CalculationExplanation, CalculationReport } from "./calculation";
 import { finalResultSchema, publicRequestIdSchema, type PublicResult, type RequestInput } from "./domain";
@@ -86,11 +87,6 @@ export interface PreliminaryReport {
   wasteAssessment?: WasteDraft;
 }
 
-export function needsWasteReview(input?: RequestInput, report?: PreliminaryReport | null) {
-  return Boolean(report?.wasteAssessment || input && [input.a, input.b].some((solution) =>
-    solution.ph !== undefined || solution.purity !== undefined || solution.customSolvent !== undefined ||
-    solution.classifications !== undefined || solution.customClassification !== undefined));
-}
 
 export function scientificReferences(
   evidence: Pick<Evidence, "id" | "title" | "url" | "solution">[],
@@ -109,29 +105,38 @@ export function scientificReferences(
 export const reviewDecisions = ["Approved", "Rejected", "Needs More Information"] as const;
 export type ReviewDecision = typeof reviewDecisions[number];
 const text = z.string().trim().min(1).max(2500);
-const optionalText = z.string().trim().max(2500);
-const source = z.strictObject({
+const optionalText = z.string().trim().max(2500).nullish().transform(v => v ?? "");
+export const publicationSourceSchema = z.strictObject({
   title: z.string().trim().min(1).max(250),
   url: z.url({ protocol: /^https$/ }).max(1500).refine((value) => {
+    if (!URL.canParse(value)) return false;
     const url = new URL(value);
     return !url.username && !url.password;
   }),
 });
+const optionalItems = z.preprocess(v => v === "" || v == null ? [] : v,
+  z.array(optionalText).max(12).transform(values => values.filter(Boolean)));
 const approvalSchema = z.strictObject({
   mixture: mixtureReview.optional(),
-  classification: finalResultSchema.shape.classification,
+  eligibilityConfirmed: z.literal(true).optional(),
+  classification: finalResultSchema.shape.classification.nullish(),
   conditions: optionalText,
-  hazards: z.array(text).max(12),
-  incompatibilities: z.array(text).max(12),
-  storage: optionalText,
-  container: optionalText,
-  limitations: z.array(text).max(12),
-  evidenceIds: z.array(publicRequestIdSchema).max(20),
-  externalSources: z.array(source).max(5),
-  scientificSections: scientificSectionInputSchema.optional(),
-  wasteAssessment: wasteReviewInputSchema.optional(),
+  hazards: optionalItems,
+  incompatibilities: optionalItems,
+  storage: text,
+  container: text,
+  limitations: optionalItems,
+  evidenceIds: z.array(publicRequestIdSchema).max(20).nullish().transform(v => v ?? []),
+  externalSources: z.preprocess(omitBlankSources, z.array(publicationSourceSchema).max(5)).nullish().transform(v => v ?? []),
+  scientificSections: z.preprocess(v => v === "" || (Array.isArray(v) && !v.length) ? undefined : v, scientificSectionInputSchema.nullish().transform(v => v ?? undefined)),
+  wasteAssessment: wasteReviewInputSchema,
   attestation: z.literal(true),
-}).refine(({ evidenceIds, externalSources }) => evidenceIds.length + externalSources.length > 0);
+}).refine(({ mixture, eligibilityConfirmed }) => !!mixture || eligibilityConfirmed === true, {path:["eligibilityConfirmed"]})
+  .refine(({ evidenceIds, externalSources, wasteAssessment, scientificSections }) =>
+    evidenceIds.length + externalSources.length + wasteAssessment.referenceIds.length + wasteAssessment.mixtureSources.length > 0 ||
+    !!scientificSections?.some(section => section.referenceIds.length),
+    {path:["references"]})
+  .transform(value => ({ ...value, classification: value.classification ?? baseClass[value.mixture?.verdict ?? "insufficient"] }));
 export const reviewInputSchema = z.discriminatedUnion("decision", [
   z.strictObject({
     runId: publicRequestIdSchema,

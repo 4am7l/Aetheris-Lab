@@ -1,3 +1,4 @@
+import Button from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import TextField from "@mui/material/TextField";
@@ -6,22 +7,23 @@ import { scientificReferences, type AdminRequestDetail } from "../../src/review"
 import { scientificTextLimit } from "../../src/scientificReport";
 import { useLanguage } from "../../src/text";
 import {
-  supportedWasteSelection, undeterminedWaste, wasteHazardCharacteristics, wasteNarrativeFields,
+  undeterminedWaste, wasteHazardCharacteristics, wasteNarrativeFields,
   wasteSegregationCategories, type WasteClassification,
 } from "../../src/wasteAssessment";
 import { ReviewerSources } from "./ReviewerSources";
 import { useAdminText } from "./text";
 import type { WasteReviewDraft } from "./wasteText";
 
-export function WasteAssessmentEditor({ request, value, onChange }: {
+export function WasteAssessmentEditor({ request, value, onChange, publicationSources, supported }: {
   request: AdminRequestDetail;
+  publicationSources: { title: string; url: string }[];
+  supported: boolean;
   value: WasteReviewDraft;
   onChange: (value: WasteReviewDraft) => void;
 }) {
   const t = useAdminText();
   const language = useLanguage();
   const references = scientificReferences(request.evidence, request.report?.calculation);
-  const supported = supportedWasteSelection(value.classifications, value.referenceIds, request.report?.wasteAssessment);
 
   function update(changes: Partial<WasteReviewDraft>) {
     onChange({ ...value, ...changes, attestation: false });
@@ -49,7 +51,7 @@ export function WasteAssessmentEditor({ request, value, onChange }: {
         {choices.map(choice)}
       </fieldset>)}
     {wasteNarrativeFields.map((field) => <div className="admin-grid" key={field}>
-      {(["en", "ar"] as const).map((locale) => <TextField key={locale} required fullWidth multiline
+      {(["en", "ar"] as const).map((locale) => <TextField key={locale} fullWidth multiline
         label={`${t(wasteNarrativeLabels[field])} · ${locale === "en" ? "English" : "العربية"}`} value={value[field][locale]}
         slotProps={{ htmlInput: { maxLength: scientificTextLimit, lang: locale, dir: locale === "en" ? "ltr" : "rtl" } }}
         onChange={(event) => update({ [field]: { ...value[field], [locale]: event.target.value } })} />)}
@@ -64,7 +66,12 @@ export function WasteAssessmentEditor({ request, value, onChange }: {
               : value.referenceIds.filter((item) => item !== id) })} />} />;
       })}</div>
     </details>}
-    {!supported && <p className="muted">{t("wasteMixtureEvidenceRequired")}</p>}
+    {!supported && <p className="muted">{value.classifications.map(c => wasteClassificationLabels[c][language]).join(", ")} · {t("wasteMixtureEvidenceRequired")}</p>}
+    {publicationSources.map((source, index) => value.mixtureSources.length < 5 &&
+      !value.mixtureSources.some(s => s.url === source.url) &&
+      <Button type="button" key={index} onClick={() => update({ mixtureSources: [...value.mixtureSources, source] })}>
+        {t("reuseWasteSource")} · {source.title}
+      </Button>)}
     <ReviewerSources mixture sources={value.mixtureSources} onChange={(mixtureSources) => update({ mixtureSources })} />
     <FormControlLabel label={t("wasteAttestation")}
       control={<Checkbox checked={value.attestation} onChange={(_, attestation) => onChange({ ...value, attestation })} />} />
