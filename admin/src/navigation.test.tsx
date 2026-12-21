@@ -450,7 +450,7 @@ it.each(["http", "network"])("shows a retryable %s failure during navigation", a
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("accepts an explicitly designated study without requiring duplicate citation entry", async () => {
+it("accepts a human waste override without notes or references", async () => {
   const { ReviewForm } = await import("./ReviewForm");
   const submit = vi.fn();
   const id = crypto.randomUUID();
@@ -475,21 +475,16 @@ it("accepts an explicitly designated study without requiring duplicate citation 
   fireEvent.click(screen.getByLabelText(adminText("wasteAttestation")));
   fireEvent.submit(form);
   expect(submit).not.toHaveBeenCalled();
-  expect(screen.getByText(adminText("referenceRequired"))).toBeTruthy();
   expect(screen.getByText(adminText("classificationRequired"))).toBeTruthy();
-  fireEvent.click(screen.getByLabelText("Aqueous waste"));
-  fireEvent.click(screen.getByText(adminText("addReference")));
-  fireEvent.change(screen.getByLabelText(/Reference title/), {target:{value:"Formulation study"}});
-  fireEvent.change(screen.getByLabelText(/Reference URL/), {target:{value:"https://example.org/study"}});
-  expect(screen.queryByText(adminText("referenceRequired"))).toBeNull();
-  expect(form.querySelector("#review-errors")?.textContent).toContain(adminText("wasteMixtureEvidenceRequired"));
-  fireEvent.click(screen.getByText(/Use for waste classification/));
+  fireEvent.change(form.querySelector("textarea")!, {target:{value:""}});
+  fireEvent.click(screen.getByLabelText("Toxic waste"));
   fireEvent.click(screen.getByLabelText(adminText("verifyEligibility")));
   fireEvent.click(screen.getByLabelText(adminText("wasteAttestation")));
   fireEvent.submit(form);
   expect(submit).toHaveBeenCalledOnce();
-  expect(submit.mock.calls[0][0].result.wasteAssessment.mixtureSources).toEqual(
-    [{title:"Formulation study",url:"https://example.org/study"}]);
+  expect(submit.mock.calls[0][0]).toMatchObject({notes:"",result:{
+    evidenceIds:[],externalSources:[],wasteAssessment:{classifications:["Toxic waste"],mixtureSources:[]}
+  }});
 }, 600_000);
 
 it("distinguishes actionable response codes without rendering untrusted text", async () => {

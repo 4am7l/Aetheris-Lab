@@ -117,8 +117,8 @@ export const publicationSourceSchema = z.strictObject({
 const optionalItems = z.preprocess(v => v === "" || v == null ? [] : v,
   z.array(optionalText).max(12).transform(values => values.filter(Boolean)));
 const approvalSchema = z.strictObject({
-  mixture: mixtureReview.optional(),
-  eligibilityConfirmed: z.literal(true).optional(),
+  mixture: z.preprocess(value => value === "" ? undefined : value, mixtureReview.nullish()),
+  eligibilityConfirmed: z.literal(true),
   classification: finalResultSchema.shape.classification.nullish(),
   conditions: optionalText,
   hazards: optionalItems,
@@ -131,23 +131,19 @@ const approvalSchema = z.strictObject({
   scientificSections: z.preprocess(v => v === "" || (Array.isArray(v) && !v.length) ? undefined : v, scientificSectionInputSchema.nullish().transform(v => v ?? undefined)),
   wasteAssessment: wasteReviewInputSchema,
   attestation: z.literal(true),
-}).refine(({ mixture, eligibilityConfirmed }) => !!mixture || eligibilityConfirmed === true, {path:["eligibilityConfirmed"]})
-  .refine(({ evidenceIds, externalSources, wasteAssessment, scientificSections }) =>
-    evidenceIds.length + externalSources.length + wasteAssessment.referenceIds.length + wasteAssessment.mixtureSources.length > 0 ||
-    !!scientificSections?.some(section => section.referenceIds.length),
-    {path:["references"]})
+})
   .transform(value => ({ ...value, classification: value.classification ?? baseClass[value.mixture?.verdict ?? "insufficient"] }));
 export const reviewInputSchema = z.discriminatedUnion("decision", [
   z.strictObject({
     runId: publicRequestIdSchema,
     decision: z.literal("Approved"),
-    notes: text,
+    notes: optionalText,
     result: approvalSchema,
   }),
   z.strictObject({
     runId: publicRequestIdSchema,
     decision: z.enum(["Rejected", "Needs More Information"]),
-    notes: text,
+    notes: optionalText,
   }),
 ]);
 export const retryInputSchema = z.strictObject({ runId: publicRequestIdSchema });

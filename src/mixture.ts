@@ -36,7 +36,7 @@ export const baseClass = {
 export const mixtureReview = z.strictObject({
   verdict: verdict.nullish().transform(value => value ?? "insufficient"),
   narrative: z.preprocess(value => value == null || value === "" ? {} : value, narrative),
-  confirmed: z.literal(true) });
+  confirmed: z.boolean().nullish() });
 export type Narrative = z.infer<typeof narrative>;
 export const mixtureResult = z.strictObject({
   verdict, narrative,

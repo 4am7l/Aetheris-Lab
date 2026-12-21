@@ -285,8 +285,7 @@ export const finalResultSchema = z.object({
         title: z.string(),
         url: z.url().refine((v) => v.startsWith("https://")),
       }),
-    )
-    .min(1),
+    ),
   reviewerId: z.string().min(1),
   reviewedAt: z.iso.datetime(),
   decision: z.literal("approved"),

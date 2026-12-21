@@ -98,17 +98,13 @@ export function reviewFailure(error: unknown): AdminTextKey {
     case "INVALID_EVIDENCE": return "checkEvidence";
     case "INCOMPLETE": return "checkRun";
     case "STALE_REVIEW": return "adminStale";
-    case "NOTES_REQUIRED": return "notesRequired";
     case "STORAGE_REQUIRED": return "storageRequired";
     case "CONTAINER_REQUIRED": return "containerRequired";
     case "JOINT_CONFIRMATION_REQUIRED": return "verifyMixture";
     case "ELIGIBILITY_REQUIRED": return "eligibilityRequired";
     case "REVIEW_CONFIRMATION_REQUIRED": return "verifyReport";
     case "WASTE_CLASSIFICATION_REQUIRED": return "classificationRequired";
-    case "REFERENCE_REQUIRED": return "referenceRequired";
     case "INVALID_SOURCE": return "checkSource";
-    case "MIXTURE_EVIDENCE_REQUIRED": return "mixtureSourceRequired";
-    case "WASTE_MIXTURE_EVIDENCE_REQUIRED": return "wasteMixtureEvidenceRequired";
     case "WASTE_REVIEW_REQUIRED": return "verifyWaste";
     case "INVALID_REVIEW": return "reviewRejected";
     default: return error.status === 409 ? "adminStale" : "reviewNetwork";

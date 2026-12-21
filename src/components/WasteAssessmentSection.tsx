@@ -12,7 +12,7 @@ export function WasteAssessmentSection({ assessment }: { assessment: ReviewedWas
   const { classifications, sources } = assessment;
   return <section className="waste-assessment">
     <Notice kind="warning">{t("wasteScope")}</Notice>
-    <Fold icon="verified_user" title={t("chemicalWasteAssessment")} count={classifications.length}>
+    <Fold icon={assessment.reviewerSelected ? "science" : "verified_user"} title={t("chemicalWasteAssessment")} count={classifications.length}>
     <Fold title={t("proposedWasteClassifications")}>
     {classifications.includes(undeterminedWaste) && <p>{wasteClassificationLabels[undeterminedWaste][language]}</p>}
     {([["wasteSegregation", wasteSegregationCategories], ["wasteHazardCharacteristics", wasteHazardCharacteristics]] as const)
@@ -29,6 +29,9 @@ export function WasteAssessmentSection({ assessment }: { assessment: ReviewedWas
         {assessment[field][language]}
       </p>
     </Fold>)}
+    {assessment.reviewerSelected && <p>{language === "ar"
+      ? "تصنيف اختاره المراجع. لا يشير إلى تحقق علمي مستقل ولا يصرّح بالتخلص."
+      : "Classification selected by the reviewer. It does not indicate independent scientific verification or authorize disposal."}</p>}
     {sources.length > 0 && <section>
       <h4>{t("references")}</h4>
       <ul>{sources.map(({ title, url }) => <li key={url}>

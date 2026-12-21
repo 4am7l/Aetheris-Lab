@@ -801,7 +801,7 @@ describe("assessment and reviewer workflow", () => {
       const review = {
         runId: detail.run.id, decision: "Approved", notes: approvalNotes,
         result: {
-          mixture: { verdict:"insufficient", narrative:detail.report.mixture.narrative, confirmed:true },
+          eligibilityConfirmed:true, mixture:{verdict:"insufficient", narrative:detail.report.mixture.narrative, confirmed:true },
           classification: "Insufficient information", conditions: "Documented dilution conditions",
           hazards: [], incompatibilities: [], storage: "Not assessed", container: "Not assessed",
           limitations: ["Compatibility requires separate evidence"], evidenceIds: [],
@@ -882,7 +882,7 @@ describe("assessment and reviewer workflow", () => {
     expect(JSON.stringify(published)).not.toContain(approvalNotes);
   });
 
-  it.each(["modeled/categories", "reviewer-sourced/category", "unsupported joint verdict"])("approves %s only with verified waste support", async (mode) => {
+  it.each(["modeled/categories", "reviewer-sourced/category", "unsupported joint verdict", "uncited human override"])("approves %s only with verified waste support", async (mode) => {
     const sourceFetch = mockFetch.getMockImplementation()!;
     mockFetch.mockImplementation((resource, options) => {
       const url = new URL(String(resource));
@@ -930,13 +930,25 @@ describe("assessment and reviewer workflow", () => {
     const mixtureSource = { title: "Reviewer test fixture for the exact formulation", url: "https://example.org/formulation-study" };
     const waste = { ...reviewedWaste, mixtureSources: [], referenceIds, classifications: ["Aqueous waste", "Inorganic waste"],
       justification: { en: "Reviewer verified the reported composition and edited this section.", ar: "تحقق المراجع من التركيبة وحرّر هذا القسم." } };
-    const result = { mixture:{verdict:"insufficient",narrative:detail.report.mixture.narrative,confirmed:true}, classification: "Insufficient information", conditions: "Documented conditions", hazards: [],
+    const result = { eligibilityConfirmed:true, mixture:{verdict:"insufficient",narrative:detail.report.mixture.narrative,confirmed:true}, classification: "Insufficient information", conditions: "Documented conditions", hazards: [],
       incompatibilities: [], storage: "Not assessed", container: "Not assessed", limitations: ["Mixture scope"],
       evidenceIds: [detail.evidence[0].id], externalSources: [], attestation: true };
+    if (mode === "uncited human override") {
+      const response = await adminCall(path + "/decision", { runId: detail.run.id, decision: "Approved",
+        result: { eligibilityConfirmed:true, attestation:true, storage:"Reviewed storage",
+          container:"Reviewed container", mixture:{confirmed:false,narrative:null},
+          wasteAssessment:{classifications:["Toxic waste"],attestation:true} } });
+      expect(response.status).toBe(200);
+      const receiptResult = (await (await track(receipt)).json()).result;
+      expect(receiptResult).toMatchObject({ sources:[], classification:"Insufficient information",
+        wasteAssessment:{classifications:["Toxic waste"],reviewerSelected:true,sources:[]} });
+      expect(receiptResult).not.toHaveProperty("mixture");
+      return;
+    }
     if (mode === "unsupported joint verdict") {
       const body = { runId: detail.run.id, decision: "Approved", notes: approvalNotes, result: {
         ...result, classification: "Compatible under documented conditions",
-        mixture: { verdict: "compatible", confirmed: true, narrative: {outcome:{en:"Verified safe", ar:null}} },
+        eligibilityConfirmed:true, mixture:{verdict: "compatible", confirmed: true, narrative: {outcome:{en:"Verified safe", ar:null}} },
         wasteAssessment: waste,
       }};
       expect((await adminCall(path + "/decision", body)).status).toBe(200);
@@ -949,7 +961,7 @@ describe("assessment and reviewer workflow", () => {
     const decide = (wasteAssessment?: unknown) => adminCall(path + "/decision", {
       runId: detail.run.id, decision: "Approved", notes: approvalNotes, result: { ...result, wasteAssessment },
     });
-    for (const patch of [{storage:" "},{container:null},{attestation:false},{mixture:{...result.mixture,confirmed:false}}]) {
+    for (const patch of [{storage:" "},{container:null},{attestation:false},{eligibilityConfirmed:false}]) {
       expect((await adminCall(path+"/decision", {runId:detail.run.id,decision:"Approved",notes:approvalNotes,
         result:{...result,wasteAssessment:waste,...patch}})).status).toBe(400);
     }
@@ -958,12 +970,10 @@ describe("assessment and reviewer workflow", () => {
     expect((await decide({ ...waste, attestation: false })).status).toBe(400);
     expect((await decide({ ...waste, referenceIds: [...referenceIds, randomUUID()] })).status).toBe(400);
     expect((await decide({ ...waste, referenceIds: [...referenceIds, "method-99"] })).status).toBe(400);
-    expect((await decide({ ...waste, referenceIds: [detail.evidence[0].id] })).status).toBe(400);
-    expect((await decide({ ...waste, classifications: ["Toxic waste"] })).status).toBe(400);
+
+
     expect((await decide({ ...waste, classifications: ["Undetermined", "Aqueous waste"] })).status).toBe(400);
-    expect((await decide({ ...waste, classifications: ["Toxic waste"], mixtureSources: [
-      { title: "Constituent evidence", url: detail.evidence[0].url },
-    ] })).status).toBe(400);
+
     expect(await (await track(receipt)).json()).not.toHaveProperty("result");
 
     const reviewed = mode === "reviewer-sourced/category"
@@ -993,16 +1003,17 @@ describe("assessment and reviewer workflow", () => {
       .run(JSON.stringify(legacyReport), generated.run.id);
     expect((await (await adminCall(path)).json()).report).toEqual(legacyReport);
     expect((await adminCall(path + "/decision", {
-      runId: generated.run.id, decision: "Approved", notes: approvalNotes,
+      runId: generated.run.id, decision: "Approved", notes: null,
       result: { eligibilityConfirmed:true, wasteAssessment: {
-        classifications: ["Aqueous waste"], attestation: true, mixtureSources: reviewedWaste.mixtureSources,
+        classifications: ["Toxic waste"], attestation: true,
       }, conditions: null, hazards: null, externalSources: [{title:"",url:""}],
         storage: "Reviewed storage", container: "Reviewed container", evidenceIds: [],
         attestation: true },
     })).status).toBe(200);
     const published = await (await track(receipt)).json();
     expect(published).toMatchObject({ status: "Approved", result: { conditions: "Not assessed" } });
-    expect(published.result.sources).toEqual(reviewedWaste.mixtureSources);
+    expect(published.result.sources).toEqual([]);
+    expect(published.result.wasteAssessment).toMatchObject({reviewerSelected:true,classifications:["Toxic waste"]});
     expect(published.result.wasteAssessment.sources).toEqual(published.result.sources);
     await scheduled();
     expect(await (await track(receipt)).json()).toEqual(published);
@@ -1268,7 +1279,7 @@ describe("assessment and reviewer workflow", () => {
     const review = {
       runId: privateDetail.run.id, decision: "Approved", notes: approvalNotes,
       result: {
-        mixture:{verdict:"insufficient",narrative:privateDetail.report.mixture.narrative,confirmed:true},
+        eligibilityConfirmed:true, mixture:{verdict:"insufficient",narrative:privateDetail.report.mixture.narrative,confirmed:true},
         classification: "Insufficient information", conditions: "Documented sample specifications",
         hazards: [], incompatibilities: [], storage: "Not assessed", container: "Not assessed",
         limitations: ["No formulation-specific evidence"], evidenceIds: [privateDetail.evidence[0].id],
@@ -1277,7 +1288,7 @@ describe("assessment and reviewer workflow", () => {
     };
     expect((await adminCall(path + "/decision", { ...review, runId: randomUUID() })).status).toBe(400);
     expect((await adminCall(path + "/decision", {
-      ...review, result: { ...review.result, classification: "Compatible under documented conditions" },
+      ...review, result: { ...review.result, eligibilityConfirmed: false },
     })).status).toBe(400);
     expect((await adminCall(path + "/decision", {
       ...review, result: { ...review.result, attestation: false },

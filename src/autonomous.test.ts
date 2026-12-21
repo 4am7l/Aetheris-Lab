@@ -208,7 +208,7 @@ it("publishes only the reviewed autonomous draft through local D1 tracking", asy
     expect((await track(other.trackingToken)).ok).toBe(false);
     const narrative = { en: "Insufficient mixture evidence.", ar: "الأدلة على الخليط غير كافية." };
     const decision = { runId: detail.run.id, decision: "Approved", notes: "Private synthetic review", result: {
-      mixture:{verdict:"insufficient",narrative:detail.report.mixture.narrative,confirmed:true},
+      eligibilityConfirmed:true, mixture:{verdict:"insufficient",narrative:detail.report.mixture.narrative,confirmed:true},
       classification: "Insufficient information", hazards: [], incompatibilities: [], conditions: "Synthetic review",
       storage: "Not assessed", container: "Not assessed", limitations: ["Mixture evidence required"],
       evidenceIds: [detail.evidence[0].id], externalSources: [], attestation: true,
@@ -216,12 +216,12 @@ it("publishes only the reviewed autonomous draft through local D1 tracking", asy
         limitations: narrative, missingInformation: narrative, referenceIds: [], mixtureSources: [{title:"Fixture formulation",url:"https://example.org/reviewed-mixture"}], attestation: true },
     } };
     expect((await admin(other.path + "/decision", decision)).ok).toBe(false);
-    expect((await admin(path + "/decision", {...decision,result:{...decision.result,mixture:undefined}})).status).toBe(400);
-    expect((await admin(path + "/decision", {...decision,result:{...decision.result,mixture:{...decision.result.mixture,confirmed:false}}})).status).toBe(400);
+    expect((await admin(path + "/decision", {...decision,result:{...decision.result,eligibilityConfirmed:false}})).status).toBe(400);
+    expect((await admin(path + "/decision", {...decision,result:{...decision.result,attestation:false}})).status).toBe(400);
     if (!live) {
       expect(detail.report.autonomous.limited).toBe(true);
       expect((await admin(path + "/decision", { ...decision,
-        result: { ...decision.result, classification: "Incompatible" } })).status).toBe(409);
+        result: { ...decision.result, eligibilityConfirmed:false } })).status).toBe(400);
     }
     await expect(env.DB.prepare("UPDATE public_assessment_drafts SET report_json='{}'").run()).rejects.toThrow();
     if (remote) {

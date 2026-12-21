@@ -14,10 +14,9 @@ import { ReviewerSources } from "./ReviewerSources";
 import { useAdminText } from "./text";
 import type { WasteReviewDraft } from "./wasteText";
 
-export function WasteAssessmentEditor({ request, value, onChange, publicationSources, supported }: {
+export function WasteAssessmentEditor({ request, value, onChange, publicationSources }: {
   request: AdminRequestDetail;
   publicationSources: { title: string; url: string }[];
-  supported: boolean;
   value: WasteReviewDraft;
   onChange: (value: WasteReviewDraft) => void;
 }) {
@@ -32,7 +31,8 @@ export function WasteAssessmentEditor({ request, value, onChange, publicationSou
   function toggle(classification: WasteClassification, checked: boolean) {
     const next = checked ? [...value.classifications.filter((item) => item !== undeterminedWaste), classification]
       : value.classifications.filter((item) => item !== classification);
-    update({ classifications: classification === undeterminedWaste || !next.length ? [undeterminedWaste] : next });
+    const blank = { en: "", ar: "" };
+    update({ justification: blank, hazards: blank, limitations: blank, missingInformation: blank, classifications: classification === undeterminedWaste || !next.length ? [undeterminedWaste] : next });
   }
 
   function choice(classification: WasteClassification) {
@@ -66,7 +66,6 @@ export function WasteAssessmentEditor({ request, value, onChange, publicationSou
               : value.referenceIds.filter((item) => item !== id) })} />} />;
       })}</div>
     </details>}
-    {!supported && <p className="muted">{value.classifications.map(c => wasteClassificationLabels[c][language]).join(", ")} · {t("wasteMixtureEvidenceRequired")}</p>}
     {publicationSources.map((source, index) => value.mixtureSources.length < 5 &&
       !value.mixtureSources.some(s => s.url === source.url) &&
       <Button type="button" key={index} onClick={() => update({ mixtureSources: [...value.mixtureSources, source] })}>

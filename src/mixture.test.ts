@@ -69,7 +69,7 @@ it("does not resolve unknowns, contradictory identifiers or unsupported calculat
   expect(result.verdict).toBe("indeterminate");
   expect(result.support).toBe("insufficient");
   expect(result.narrative.outcome.en).not.toContain("mol/L");
-  expect(mixtureReview.safeParse({verdict:result.verdict,narrative:result.narrative,confirmed:false}).success).toBe(false);
+  expect(mixtureReview.safeParse({verdict:result.verdict,narrative:result.narrative,confirmed:false}).success).toBe(true);
   expect(independentSource("https://example.org/a#b",["https://example.org/a"])).toBe(false);
 });
 

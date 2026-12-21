@@ -161,7 +161,7 @@ describe("server approval gate", () => {
     revoked: false,
     result,
   } as VerifiedReviewContext;
-  it("requires authenticated, signed, current, unrevoked review with sources", () => {
+  it("requires authenticated, signed, current, unrevoked review even without sources", () => {
     expect(publishableResult(context)).toBeTruthy();
     expect(publishableResult(undefined)).toBeNull();
     for (const patch of [
@@ -171,7 +171,6 @@ describe("server approval gate", () => {
       { revoked: true },
       { currentAssessmentVersion: 2 },
       { reviewerId: "other" },
-      { result: { ...result, sources: [] } },
     ])
       expect(
         publishableResult({ ...context, ...patch } as VerifiedReviewContext),

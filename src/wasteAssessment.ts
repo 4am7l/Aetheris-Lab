@@ -1,4 +1,3 @@
-import { independentSource } from "./mixture";
 import { z } from "zod";
 import { omitBlankSources, scientificReferenceIdSchema, scientificSourceSchema, scientificTextLimit } from "./scientificReport";
 
@@ -36,7 +35,8 @@ export type WasteReviewInput = z.infer<typeof wasteReviewInputSchema>;
 
 export const reviewedWasteAssessmentSchema = wasteFields.extend({
   sources: z.array(scientificSourceSchema).max(25),
-}).refine(({ classifications, sources }) => classifications.includes(undeterminedWaste) || sources.length > 0);
+  reviewerSelected: z.literal(true).optional(),
+});
 export type ReviewedWasteAssessment = z.infer<typeof reviewedWasteAssessmentSchema>;
 
 export type WasteGapCode = "identity" | "concentration" | "solvent" | "state" | "temperature" | "quantity" |
@@ -52,27 +52,4 @@ export interface WasteEvidence {
 
 export interface WasteDraft extends WasteEvidence {
   classifications: WasteClassification[];
-}
-
-export function supportedWasteSelection(
-  classifications: WasteClassification[], referenceIds: string[], draft?: WasteDraft,
-) {
-  if (classifications.includes(undeterminedWaste)) return true;
-  return draft !== undefined && draft.referenceIds.length > 0 &&
-    draft.referenceIds.every((id) => referenceIds.includes(id)) &&
-    classifications.every((value) => value !== undeterminedWaste && draft.supportedClassifications.includes(value));
-}
-
-// Only draft-linked sources may be reused implicitly for their verified
-// categories. A reviewer must explicitly designate any other mixture study.
-export function wasteEvidence(value: Omit<WasteReviewInput, "attestation">, draft: WasteDraft | undefined,
-  selected: string[], known: string[]) {
-  const ids = new Set(value.referenceIds);
-  if (draft && value.classifications.every(c => c !== undeterminedWaste && draft.supportedClassifications.includes(c))) {
-    for (const id of draft.referenceIds) if (selected.includes(id)) ids.add(id);
-  }
-  const referenceIds = [...ids];
-  const supported = supportedWasteSelection(value.classifications, referenceIds, draft) ||
-    value.mixtureSources.some(s => scientificSourceSchema.safeParse(s).success && independentSource(s.url, known));
-  return { referenceIds, supported };
 }

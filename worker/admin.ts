@@ -8,7 +8,7 @@ import {
   adminManageSchema, retryInputSchema, reviewInputSchema, scientificReferences, type AdminRequestDetail, type AdminRequestList,
   type Evidence, type PreliminaryReport, type ReviewDecision,
 } from "../src/review";
-import { wasteEvidence, type ReviewedWasteAssessment } from "../src/wasteAssessment";
+import { type ReviewedWasteAssessment } from "../src/wasteAssessment";
 import type { Env } from "./index";
 import { activity } from "./agent/activity";
 import { providerFor } from "./ai";
@@ -139,11 +139,11 @@ async function decide(request: Request, env: Env, requestId: string, reviewer: s
     const path = parsed.error.issues[0].path;
     const field = String(path[2] === "attestation" ? "wasteAttestation" : path[2] ?? path[1] ?? path[0]);
     const codes = new Map([
-      ["notes","NOTES_REQUIRED"], ["storage","STORAGE_REQUIRED"], ["container","CONTAINER_REQUIRED"],
+      ["storage","STORAGE_REQUIRED"], ["container","CONTAINER_REQUIRED"],
       ["confirmed","JOINT_CONFIRMATION_REQUIRED"], ["eligibilityConfirmed","ELIGIBILITY_REQUIRED"],
       ["attestation","REVIEW_CONFIRMATION_REQUIRED"], ["wasteAttestation","WASTE_REVIEW_REQUIRED"],
       ["classifications","WASTE_CLASSIFICATION_REQUIRED"], ["wasteAssessment","WASTE_CLASSIFICATION_REQUIRED"],
-      ["references","REFERENCE_REQUIRED"], ["mixtureSources","INVALID_SOURCE"],
+      ["mixtureSources","INVALID_SOURCE"],
     ]);
     return error(codes.get(field) ?? (path.includes("externalSources") ? "INVALID_SOURCE" : "INVALID_REVIEW"),400);
   }
@@ -151,8 +151,10 @@ async function decide(request: Request, env: Env, requestId: string, reviewer: s
   const createdAt = new Date().toISOString();
   let approvedResult: string | null = null;
   if (review.decision === "Approved") {
-    const { mixture, eligibilityConfirmed, evidenceIds, externalSources, scientificSections, wasteAssessment, attestation, ...authored } = review.result;
-    if (!attestation || (!mixture && !eligibilityConfirmed)) return error("INVALID_REVIEW", 400);
+    const { mixture, eligibilityConfirmed: _eligibilityConfirmed, evidenceIds, externalSources, scientificSections, wasteAssessment, attestation: _attestation, ...authored } = review.result;
+    // The schema already checked the confirmations. Keep them out of the published result.
+    void _eligibilityConfirmed;
+    void _attestation;
     const { results } = await env.DB.prepare(
       `SELECT e.id, e.title, e.url, e.solution FROM public_assessment_evidence e
        JOIN public_agent_runs a ON a.id = e.run_id WHERE a.request_id = ? AND e.run_id = ?`,
@@ -170,27 +172,21 @@ async function decide(request: Request, env: Env, requestId: string, reviewer: s
     const draft = draftRow?.report_json ? JSON.parse(draftRow.report_json) as PreliminaryReport : undefined;
     if (draftRow?.provider === "autonomous-gemini") {
       if (draftRow.status !== "completed" || !draft?.autonomous) return error("INCOMPLETE", 409);
-      if (mixture && draft.autonomous.limited && authored.classification !== baseClass[mixture.verdict]) {
-        return error("INCOMPLETE", 409);
-      }
     }
     const references = scientificReferences(results, draft?.calculation);
 
     const proposal = draft?.mixture;
-    if (!!proposal !== !!mixture) return error("INVALID_REVIEW",400);
     let joint;
-    if (proposal && mixture) {
+    if (proposal && mixture?.confirmed) {
       const known = [...references.values(), ...proposal.sources, ...(draft?.research?.records ?? [])].map(s=>s.url);
       const independent = externalSources.some(s=>independentSource(s.url,known));
-      if (authored.classification !== baseClass[mixture.verdict]) return error("INVALID_EVIDENCE", 400);
       const safe = publicationDecision(proposal, !!draft?.autonomous?.limited, mixture.verdict, mixture.narrative, independent);
       authored.classification = baseClass[safe.verdict];
       joint = { verdict: safe.verdict, narrative: safe.narrative, identities: proposal.identities,
         support: safe.verdict === "insufficient" ? "insufficient" :
           independent && safe.verdict !== proposal.verdict ? "reviewed" : proposal.support,
-        sources: uniqueSources([...proposal.sources, ...sources]) };
-    } else if (authored.classification !== "Insufficient information" && (draft?.autonomous?.limited || !externalSources.some(s =>
-      independentSource(s.url, [...references.values()].map(r => r.url))))) {
+        sources: uniqueSources(sources) };
+    } else {
       authored.classification = "Insufficient information";
     }
     let scientificReport;
@@ -205,17 +201,12 @@ async function decide(request: Request, env: Env, requestId: string, reviewer: s
     }
     let reviewedWaste: ReviewedWasteAssessment | undefined;
     if (wasteAssessment) {
-      const { referenceIds: selectedWasteIds, mixtureSources, attestation: wasteVerified, ...section } = wasteAssessment;
-      const { referenceIds, supported } = wasteEvidence({ ...section, referenceIds: selectedWasteIds, mixtureSources },
-        draft?.wasteAssessment, evidenceIds, [...references.values()].map(r => r.url));
+      const { referenceIds, mixtureSources, attestation: _wasteVerified, ...section } = wasteAssessment;
+      void _wasteVerified;
       const entries = citedSources(referenceIds, references);
       if (!entries) return error("INVALID_EVIDENCE", 400);
-      if (!supported) {
-        return error("WASTE_MIXTURE_EVIDENCE_REQUIRED", 400);
-      }
-      if (!wasteVerified) return error("WASTE_REVIEW_REQUIRED", 400);
       sources.push(...entries, ...mixtureSources);
-      reviewedWaste = { ...section, sources: uniqueSources([...entries, ...mixtureSources]) };
+      reviewedWaste = { ...section, reviewerSelected: true, sources: uniqueSources([...entries, ...mixtureSources]) };
     }
     const normalizedAuthored = {
       ...authored,
