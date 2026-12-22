@@ -1,3 +1,4 @@
+import { integrateFindings } from "./joint";
 import { supplement } from "../research";
 import { nativeLimits } from "./tools";
 import { assessMixture } from "../mixture";
@@ -71,6 +72,15 @@ export function validateAssessment(input: RequestInput, data: Snapshot) {
   report.autonomous = { limitations: state.limitations,
     limited: Boolean(report.gaps.length || state.limitations.length || (input.calculation && calculation.status !== "calculated")) };
   report.mixture = assessMixture(input, report, evidence);
+  for (const receipt of state.receipts) {
+    if (receipt.name!=="pubchemProperties" || receipt.outcome!=="success") continue;
+    const id=report.mixture.identities.find(i=>i.side===receipt.input.toUpperCase());
+    for (const {label,url,value} of receipt.properties??[]) {
+      if (!id || !receipt.references.includes(url) ||
+          url!=="https://pubchem.ncbi.nlm.nih.gov/compound/"+id.cid+"#"+encodeURIComponent(label)) continue;
+      if (!report.mixture.sources.some(s=>s.url===url)) report.mixture.sources.push({url,title:id.name+" · "+label+" · "+value});
+    }
+  }
   const context = scientificContext(input, report, evidence);
   report.wasteAssessment = assembleWasteDraft(context.data.waste);
   report.scientificReport = assembleScientificReport(context, context.candidates.map(c => c.code), "evidence-review");
@@ -102,9 +112,9 @@ export async function processAutonomous(db: D1Database, env: AIConfig, request: 
     return;
   }
   const { report, evidence } = validated;
-  // Supplemental records stay outside model context and cannot certify compatibility.
   await supplement(publicInputSchema.parse(JSON.parse(original.input_json)), report, evidence,
-    nativeLimits.external - loaded.data.requests, loaded.data.deadline);
+    nativeLimits.external - loaded.data.requests, loaded.data.deadline, undefined, loaded.data.state?.pairResearch);
+  integrateFindings(report,loaded.data.state?.findings);
   // A rejected claim writes no draft. All dependent writes share the same D1 transaction.
   await db.batch([
     db.prepare(`INSERT INTO public_assessment_drafts(run_id,report_json,created_at)

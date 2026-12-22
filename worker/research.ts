@@ -17,7 +17,7 @@ function literatureRecords(body:string, names:string[]):RecordNote[] {
     const pair = names.map(terms);
     const sentence = abstract.split(/(?<=[.!?])\s+/).find(line =>
       line.length <= 850 && pair.every(name => terms(line).includes(name)) &&
-      /\b(react(?:s|ed|ion|ivity)?|incompatib\w*|precipitat\w*|neutraliz\w*)\b/i.test(line));
+      /\b(react(?:s|ed|ion|ivity)?|incompatib\w*|precipitat\w*|neutraliz\w*|solub\w*|miscib\w*|complex\w*|equilibri\w*|dissolv\w*)\b/i.test(line));
     if (!sentence && !pair.every(name => terms(item.title).includes(name))) return [];
     // Only an explicit observation with both substances as the subjects is
     // eligible for automated interpretation. Other excerpts are reviewer leads.
@@ -36,6 +36,22 @@ function literatureRecords(body:string, names:string[]):RecordNote[] {
       excerpt:sentence ?? "Europe PMC · PMID "+item.id, scope:observation?"pair":"lead", observation,
       retrievedAt:new Date().toISOString()} satisfies RecordNote];
   });
+}
+
+export const searchTopics = ["physical properties","reactivity","stability","equilibrium","hazards","unrestricted"] as const;
+export type SearchTopic=typeof searchTopics[number];
+export function pairJob(input:RequestInput, components:{side:string;name:string}[], topic?:SearchTopic):Job|undefined {
+    const names=components.map(c=>c.name);
+    if (names.length!==2 || !names.every(n=>/^[a-z0-9 (),.-]{3,80}$/i.test(n))) return;
+    const identities=components.map(({name,side})=>{
+      const cas=(side==="A"?input.a:input.b).cas;
+      const nameQuery='TITLE_ABS:"'+name+'"';
+      return cas!=="Unknown" && validCas(cas) ? '('+nameQuery+' OR TITLE_ABS:"'+cas+'")' : nameQuery;
+    });
+    const query=identities.join(" AND ")+(topic==="unrestricted"?"":topic?" AND "+topic:
+      " AND (reactivity OR incompatibility OR reaction OR solubility OR miscibility OR complexation OR precipitation)");
+    return {url:"https://www.ebi.ac.uk/europepmc/webservices/rest/search?format=json&resultType=core&pageSize=5&query="+encodeURIComponent(query),
+      parse:body => literatureRecords(body,names)};
 }
 
 export function researchJobs(input:RequestInput, report:PreliminaryReport, evidence:Evidence[]):Job[] {
@@ -82,14 +98,7 @@ export function researchJobs(input:RequestInput, report:PreliminaryReport, evide
     const lead=(title:string,url:string,excerpt:string):RecordNote=>({title,url,excerpt,scope:"lead",source:"Crossref",retrievedAt:new Date().toISOString()});
     const relevant=(title:unknown):title is string=>typeof title==="string" && title.length<=500 &&
       names.every(name=>terms(title).includes(terms(name)));
-    const identities=proposal.identities.map(({name,side})=>{
-      const cas=(side==="A"?input.a:input.b).cas;
-      const nameQuery='TITLE_ABS:"'+name+'"';
-      return cas!=="Unknown" && validCas(cas) ? '('+nameQuery+' OR TITLE_ABS:"'+cas+'")' : nameQuery;
-    });
-    const query=identities.join(" AND ")+" AND (reactivity OR incompatibility OR reaction)";
-    jobs.push({url:"https://www.ebi.ac.uk/europepmc/webservices/rest/search?format=json&resultType=core&pageSize=5&query="+encodeURIComponent(query),
-      parse:body => literatureRecords(body,names)});
+    jobs.push(pairJob(input,proposal.identities)!);
     jobs.push({url:"https://api.crossref.org/works?rows=3&query.title="+encodeURIComponent(names.join(" ")+" reactivity"),
       parse(body){
         for (const item of JSON.parse(body)?.message?.items??[]) {
@@ -102,15 +111,16 @@ export function researchJobs(input:RequestInput, report:PreliminaryReport, evide
 }
 
 export async function supplement(input:RequestInput, report:PreliminaryReport, evidence:Evidence[],
-  remaining:number, deadline:number, read=retrieve) {
-  const records:RecordNote[]=[];
-  const attempts:{url:string;status:"retrieved"|"unverified"|"unavailable"}[]=[];
+  remaining:number, deadline:number, read=retrieve, prior?:PreliminaryReport["research"]) {
+  const records:RecordNote[]=[...prior?.records??[]];
+  const attempts:{url:string;status:"retrieved"|"unverified"|"unavailable"}[]=[...prior?.attempts??[]];
   const jobs=researchJobs(input,report,evidence);
-  const hosts=new Set<string>();
+  const hosts=new Set(attempts.map(a=>new URL(a.url).hostname));
+  const cap=Math.min(4,remaining+attempts.length);
   const stop=Math.min(deadline,Date.now()+6000);
   for (const job of jobs) {
     const host=new URL(job.url).hostname;
-    if (attempts.length>=Math.min(4,remaining) || stop-Date.now()<250) break;
+    if (attempts.length>=cap || stop-Date.now()<250) break;
     if (hosts.has(host) || (host==="api.crossref.org" && records.some(r=>r.source==="Europe PMC"))) continue;
     hosts.add(host);
     try {

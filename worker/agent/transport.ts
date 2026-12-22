@@ -42,6 +42,12 @@ const chatReply = z.object({
 });
 
 // Each backup turn starts from validated state. Never forward signed history or free-text model output.
+function chatParameters(parameters:object) {
+  // Convert only the trusted server declarations. Retain optional joint fields on failover.
+  return JSON.parse(JSON.stringify(parameters,(key,value)=>
+    key==="type" && typeof value==="string" ? value.toLowerCase() : value));
+}
+
 function chatBody(provider: Exclude<Provider, "gemini">, original: string, context: unknown) {
   const { systemInstruction, tools, generationConfig } = JSON.parse(original);
   const mode = tools ? {
@@ -49,8 +55,7 @@ function chatBody(provider: Exclude<Provider, "gemini">, original: string, conte
     tools: tools[0].functionDeclarations.map((d: { name: string; description: string;
       parameters: { properties: { input: { enum: string[] } } } }) => ({
       type: "function", function: { name: d.name, description: d.description,
-        parameters: { type: "object", additionalProperties: false, required: ["input"],
-          properties: { input: { type: "string", enum: d.parameters.properties.input.enum } } } },
+        parameters: { ...chatParameters(d.parameters), additionalProperties: false } },
     })),
   } : { response_format: { type: "json_schema", json_schema: {
     name: "assessment_plan", strict: false, schema: generationConfig.responseJsonSchema,

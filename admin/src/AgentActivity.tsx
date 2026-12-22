@@ -12,6 +12,7 @@ const labels: Record<string, string> = {
   running: "قيد التنفيذ", interrupted: "انقطع التنفيذ", failed: "فشل", success: "نجح", empty: "لا نتائج",
   cached: "من الذاكرة المؤقتة", ambiguous: "ملتبس", awaiting_human_review: "بانتظار المراجعة البشرية",
   inspect: "فحص المدخلات", calculate: "الحساب", normalize: "توحيد الوحدات", reference: "مرجع محلي",
+  pubchemProperties: "الخواص الفيزيائية والكيميائية من PubChem",
   finish: "إنهاء الفحص", pubchemIdentity: "تحديد الهوية عبر PubChem", pubchemSafety: "بيانات السلامة من PubChem",
   niosh: "بيانات CDC", nioshViaPubchem: "بيانات NIOSH عبر PubChem", plan_validated: "التحقق من الخطة",
   tool_started: "بدء الأداة", tool_finished: "انتهاء الأداة", checkpoint_saved: "حفظ التقدم",
