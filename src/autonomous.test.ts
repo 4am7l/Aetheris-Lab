@@ -145,13 +145,7 @@ it("publishes only the reviewed autonomous draft through local D1 tracking", asy
       });
     }
     const alternate = live && process.env.AETHERIS_DEMO_CASE === "ethanol-workplace";
-    const scenario=live?process.env.AETHERIS_DEMO_CASE:undefined;
-    const jointCase=scenario==="polyol-water" || scenario==="carbonate-pair";
-    const aqueous=(name:string,formula:string,cas:string)=>({...sample.a,name,formula,cas,solvent:"Water"});
-    const pair=scenario==="polyol-water"?{
-      a:aqueous("Glycerol","C3H8O3","56-81-5"),b:{...blankSolution,name:"Water",formula:"H2O",state:"Liquid",solvent:"Pure"}
-    }:{a:aqueous("Calcium chloride","CaCl2","10043-52-4"),b:aqueous("Sodium carbonate","Na2CO3","497-19-8")};
-    const { receipt, path, track, trackingToken } = await submit(jointCase?{...pair,conditions:""}:alternate ? {
+    const { receipt, path, track, trackingToken } = await submit(alternate ? {
       ...sample, a: { ...sample.a, name: "Ethanol" },
       conditions: "Synthetic workplace review of ethanol and water. Evaluate occupational inhalation evidence. Air concentration and ventilation are unknown.",
     } : sample);
@@ -199,15 +193,7 @@ it("publishes only the reviewed autonomous draft through local D1 tracking", asy
         expect(log.events.some((e: { kind: string }) => e.kind === "switching_to_backup_provider")).toBe(true);
         expect(transport.backupTurns + transport.continuations).toBeGreaterThan(1);
       } else expect(transport.continuations).toBeGreaterThan(0);
-      if (jointCase) {
-        const draft=detail.report.mixture;
-        expect(draft.identities).toHaveLength(2);
-        expect(draft.narrative.outcome.en).toMatch(/^(Conditional|Theoretical) prediction/);
-        expect(draft.narrative.outcome.ar).toMatch(/^توقع/);
-        expect(detail.report.research.attempts.some((a:{url:string})=>a.url.includes("europepmc"))).toBe(true);
-        if(remote) emit({stage:"joint_prediction_retained",scenario,searches:detail.report.research.attempts.length});
-      }
-      for (const [name, origin] of (jointCase?[["pubchemIdentity","PubChem"]]:[["pubchemIdentity", "PubChem"], ["niosh", "CDC"]])) {
+      for (const [name, origin] of [["pubchemIdentity", "PubChem"], ["niosh", "CDC"]]) {
         expect(log.receipts).toContainEqual(expect.objectContaining({
           name, kind: "external", outcome: "success", evidence: expect.arrayContaining([expect.any(String)]),
           exchanges: expect.arrayContaining([expect.objectContaining({ origin, status: 200 })]),
@@ -227,7 +213,7 @@ it("publishes only the reviewed autonomous draft through local D1 tracking", asy
       storage: "Not assessed", container: "Not assessed", limitations: ["Mixture evidence required"],
       evidenceIds: [detail.evidence[0].id], externalSources: [], attestation: true,
       wasteAssessment: { classifications: ["Aqueous waste"], justification: narrative, hazards: narrative,
-        limitations: narrative, missingInformation: narrative, referenceIds: [], mixtureSources: live?[]:[{title:"Fixture formulation",url:"https://example.org/reviewed-mixture"}], attestation: true },
+        limitations: narrative, missingInformation: narrative, referenceIds: [], mixtureSources: [{title:"Fixture formulation",url:"https://example.org/reviewed-mixture"}], attestation: true },
     } };
     expect((await admin(other.path + "/decision", decision)).ok).toBe(false);
     expect((await admin(path + "/decision", {...decision,result:{...decision.result,eligibilityConfirmed:false}})).status).toBe(400);
@@ -267,7 +253,7 @@ it("publishes only the reviewed autonomous draft through local D1 tracking", asy
     expect(JSON.stringify(published)).not.toMatch(/Private synthetic|agent_activity|receipts|reviewerId|opaque-signature|images/);
     if (process.env.AETHERIS_BROWSER_TEST === "1") {
       const { inspectInBrowser } = await import("../tests/agentBrowser");
-      await inspectInBrowser(env, receipt, cookie, published.result.mixture.narrative.outcome);
+      await inspectInBrowser(env, receipt, cookie);
     }
     for (const table of ["public_agent_runs", "agent_execution", "public_assessment_drafts", "public_review_decisions"]) {
       expect((await env.DB.prepare("SELECT count(*) AS n FROM " + table).first<{n: number}>())?.n).toBe(1);
@@ -590,66 +576,4 @@ it("persists increasing cooldowns and never serves a failed run as an approved r
   expect(receipt.progress).toBe("recoveryEnded");
   expect(receipt).not.toHaveProperty("result");
   expect(sql.prepare("SELECT * FROM public_assessment_drafts").get()).toBeUndefined();
-});
-
-it.each(["normal","MAX_TOKENS","MALFORMED_FUNCTION_CALL","missing","schema","invalidArgs","repeat"])("retains a structure-based bilingual prediction through cron slices, zero-reference review and tracking (%s)",async scenario=>{
-  env.AUTO_RECOVERY="true";
-  const {path,track}=await submit();
-  const steps=["a","b"].map((input,i)=>({id:"s"+(i+1),input,capability:"inspect",dependencies:[],...capabilities.inspect}));
-  const call=(name:string,input:string,extra={})=>({functionCall:{name,args:{input,...extra}}});
-  const finding={field:"outcome",level:"conditional",a:702,b:962,basisA:"CCO",basisB:"O",
-    en:"Hydrogen bonding could favor mutual dissolution.",ar:"قد تساعد الروابط الهيدروجينية على الذوبان المتبادل."};
-  const turns=[[{text:JSON.stringify({steps,research:{a:"pubchem",b:"pubchem"}})}],
-    [call("inspect","a"),call("inspect","b")],[call("pubchemIdentity","a"),call("pubchemIdentity","b")],
-    [call("refinePair","equilibrium")],[call("finish","request",{findings:[finding,{...finding,field:"hazards",basisB:"invented"}]})]];
-  let corrections=0;
-  const searches:string[]=[];
-  vi.stubGlobal("fetch",async(url:string)=>{
-    if(url.includes("googleapis.com") && turns.length===1 && scenario!=="normal" && (!corrections || scenario==="repeat")){
-      corrections++;
-      const candidate=scenario==="invalidArgs"?{finishReason:"STOP",content:{role:"model",parts:[{functionCall:{name:"finish",args:{}}}]}}
-        :scenario==="schema"?{finishReason:"STOP",content:{role:"model",parts:[]}}
-        :{finishReason:scenario==="missing"?"STOP":scenario==="repeat"?"MAX_TOKENS":scenario};
-      return Response.json({candidates:[candidate],usageMetadata:{totalTokenCount:100}});
-    }
-    if(url.includes("googleapis.com"))return Response.json({candidates:[{finishReason:"STOP",
-      content:{role:"model",parts:turns.shift()}}],usageMetadata:{totalTokenCount:100}});
-    if(url.includes("europepmc")) {
-      searches.push(url);
-      return Response.json({resultList:{result:[]}});
-    }
-    if(!url.includes("/property/")) return new Response(null,{status:404});
-    const water=/water/i.test(url);
-    return Response.json({PropertyTable:{Properties:[{CID:water?962:702,Title:water?"Water":"Ethanol",
-      MolecularFormula:water?"H2O":"C2H6O",MolecularWeight:water?"18.01":"46.07",ConnectivitySMILES:water?"O":"CCO"}]}});
-  });
-  await schedule();
-  await drain();
-  if(scenario==="repeat"){
-    expect(corrections).toBe(2);
-    expect(execution().status).toBe("failed");
-    expect(progress().state.responseIssue).toBe("truncated");
-    expect(progress().state.evidence.length).toBeGreaterThan(0);
-    expect((await (await track()).json()).result).toBeUndefined();
-    return;
-  }
-  expect(corrections).toBe(scenario==="normal"?0:1);
-  expect(execution().status).toBe("awaiting_human_review");
-  expect(searches).toHaveLength(2);
-  expect(new Set(searches).size).toBe(2);
-  expect(progress().state.findings).toEqual([finding]);
-  await login();
-  const detail=await (await admin(path)).json();
-  const {narrative,verdict}=detail.report.mixture;
-  expect(narrative.outcome.en).toContain(finding.en);
-  expect(narrative.outcome.ar).toContain(finding.ar);
-  expect((await (await track()).json()).result).toBeUndefined();
-  const decision={decision:"Approved",runId:detail.run.id,notes:"",result:{
-    storage:"Segregate",container:"Review material compatibility",attestation:true,eligibilityConfirmed:true,
-    mixture:{narrative,verdict,confirmed:true},wasteAssessment:{classifications:["Toxic waste"],attestation:true},
-    evidenceIds:[],externalSources:[]}};
-  expect((await admin(path+"/decision",decision)).status).toBe(200);
-  const published=await (await track()).json();
-  expect(published.result.mixture.narrative).toEqual(narrative);
-  expect(published.result.mixture.sources).toEqual([]);
 });

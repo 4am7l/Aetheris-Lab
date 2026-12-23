@@ -6,7 +6,7 @@ import { onRequest } from "../admin/functions/api/admin/[[route]]";
 import type { CreatedReceipt } from "../src/domain";
 
 // Serve built assets in memory. All API requests run through the actual Worker and local D1.
-export async function inspectInBrowser(env: Env, receipt: CreatedReceipt, session: string, outcome:{en:string;ar:string}) {
+export async function inspectInBrowser(env: Env, receipt: CreatedReceipt, session: string) {
   const browser = await chromium.launch({ executablePath: process.env.AETHERIS_TEST_CHROMIUM });
   try {
     const context = await browser.newContext({ serviceWorkers: "block" });
@@ -47,14 +47,12 @@ export async function inspectInBrowser(env: Env, receipt: CreatedReceipt, sessio
     await page.goto(site + "/requests/" + receipt.id + "/receipt");
     const result=page.locator(".approved-result");
     await result.getByRole("heading",{name:"Expected Mixture Outcome"}).waitFor();
-    await result.getByText(outcome.en,{exact:true}).first().waitFor();
     if(process.env.AETHERIS_SCREENSHOTS) await result.screenshot({path:"../../outputs/mixture-en.png"});
     await result.getByRole("button",{name:"Expand all"}).click();
     await result.getByText("Mixture evidence required").waitFor();
     await result.getByRole("button",{name:"Collapse all"}).click();
     await page.getByText("العربية",{exact:true}).click();
     await result.getByText("النتيجة المتوقعة لدمج المحلولين").waitFor();
-    await result.getByText(outcome.ar,{exact:true}).first().waitFor();
     await page.setViewportSize({width:390,height:900});
     await page.waitForTimeout(350);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);

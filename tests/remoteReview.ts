@@ -8,7 +8,7 @@ const owner = 226231718;
 const count = z.int().nonnegative();
 const code = z.string().regex(/^[A-Z_]{2,50}$/);
 const tool = z.object({
-  name: z.enum(["pubchemIdentity", "pubchemProperties", "pubchemSafety", "niosh", "nioshViaPubchem"]),
+  name: z.enum(["pubchemIdentity", "pubchemSafety", "niosh", "nioshViaPubchem"]),
   input: z.enum(["a", "b"]), outcome: z.enum(["success", "failed", "empty", "cached", "ambiguous"]),
   evidence: z.array(z.uuid()), exchanges: z.array(z.object({
     origin: z.enum(["PubChem", "CDC"]), cached: z.boolean(), status: count.optional(),
@@ -63,7 +63,7 @@ export async function waitForOwner(hash: string, rawLinks: unknown, gaps: number
   ) })).parse(rawLinks);
   const start = Math.floor(Date.now() / 1000) * 1000;
   emit({ stage: "private_draft_validated", gaps, links,
-    proposed: "Insufficient information. No mixture safety determination. Synthetic reviewer selection of aqueous waste only. No disposal authorization. Mixture evidence required.",
+    proposed: "Insufficient information. No mixture safety determination. Waste undetermined. Mixture evidence required.",
     reviewAt: "https://github.com/" + repo + "/commit/" + sha,
     approve: ".approve " + challenge, reject: ".reject " + challenge, seconds: 600 });
   const deadline = start + 600_000;

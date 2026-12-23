@@ -74,7 +74,7 @@ export function evaluate(session: ScienceSession, state: AgentExecutionState, ba
       }
       continue;
     }
-    if (input === "request" || name==="pubchemProperties" || receipt.kind !== "external") continue;
+    if (input === "request" || receipt.kind !== "external") continue;
     if (name === "pubchemIdentity" && !session.matches.has(input)) {
       // All available identifiers have already been checked. No tool may guess a CID.
       state.limitations.push("identity_unresolved");

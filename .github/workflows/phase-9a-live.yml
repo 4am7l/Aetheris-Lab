@@ -9,8 +9,6 @@ on:
         options:
           - default
           - ethanol-workplace
-          - polyol-water
-          - carbonate-pair
       free_only:
         description: I verified that this Gemini project has no paid billing
         required: true
@@ -31,12 +29,11 @@ jobs:
       github.actor_id == '226231718' &&
       github.run_attempt == '1' &&
       inputs.free_only &&
-      (inputs.scenario == 'default' || inputs.scenario == 'ethanol-workplace' ||
-       inputs.scenario == 'polyol-water' || inputs.scenario == 'carbonate-pair')
+      (inputs.scenario == 'default' || inputs.scenario == 'ethanol-workplace')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      AETHERIS_SOURCE: ${{ github.sha }}
+      AETHERIS_SOURCE: dea0f7a57882a0cc7f290dfbc5ba1eafd4865321
       WRANGLER_SEND_METRICS: 'false'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -51,8 +48,6 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$AETHERIS_SOURCE"
           npm ci --ignore-scripts --no-fund --no-audit
-          npm run build
-          npx --no-install playwright install chromium
           git diff --exit-code --quiet HEAD
       - name: Run live assessment and wait for owner review
         timeout-minutes: 15
@@ -62,7 +57,6 @@ jobs:
           AETHERIS_REMOTE: '1'
           AETHERIS_LIVE_TEST: '1'
           AETHERIS_MEASURE_TEST: '1'
-          AETHERIS_BROWSER_TEST: '1'
           AETHERIS_DEMO_CASE: ${{ inputs.scenario }}
         shell: bash
         run: |

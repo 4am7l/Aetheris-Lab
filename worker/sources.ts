@@ -42,13 +42,13 @@ function discrete(record: NonNullable<Awaited<ReturnType<typeof compoundByCid>>>
 }
 
 const propertyHeadings = new Set(["Physical Description", "Solubility", "Boiling Point", "Melting Point", "Density", "Chemical Classes"]);
-export function physicalProperties(raw: unknown, url: string, headings=propertyHeadings): CompoundDetail["properties"] {
+function physicalProperties(raw: unknown, url: string): CompoundDetail["properties"] {
   const rows: CompoundDetail["properties"] = [];
   function collect(node: unknown, depth: number) {
     const parsed = annotations.safeParse(node);
     if (!parsed.success || depth > 8 || rows.length >= 12) return;
     const { TOCHeading: label, Information, Section } = parsed.data;
-    if (headings.has(label)) for (const item of Information ?? []) {
+    if (propertyHeadings.has(label)) for (const item of Information ?? []) {
       const value = item.Value?.StringWithMarkup?.[0]?.String.trim().slice(0, 350);
       if (!value || rows.filter((row) => row.label === label).length >= 2 || rows.some((row) => row.value === value)) continue;
       rows.push({ label, value, url: url + "#" + encodeURIComponent(label) });

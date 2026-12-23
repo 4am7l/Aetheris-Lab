@@ -2,7 +2,7 @@ import { z } from "zod";
 import { unknown, type RequestInput } from "../../src/domain";
 import type { Evidence } from "../../src/review";
 import {
-  physicalProperties, compoundCas, directNiosh, identityOf, nioshDeposits, pubchemSafety, retrieve, SourceFailure,
+  compoundCas, directNiosh, identityOf, nioshDeposits, pubchemSafety, retrieve, SourceFailure,
   type Citation, type Compound,
 } from "../sources";
 import { AgentError, executeStep, type AgentStep } from "./plan";
@@ -10,7 +10,7 @@ import { AgentError, executeStep, type AgentStep } from "./plan";
 export const nativeLimits = {
   calls: 10, functions: 15, external: 14, repeats: 1, toolMs: 16_000,
   durationMs: 180_000, requestBytes: 65_536, bytes: 32_768, tokens: 48_000,
-  outputTokens: 3072, failures: 2, resultBytes: 4096,
+  outputTokens: 1024, failures: 2, resultBytes: 4096,
   revisions: 2, replanCalls: 2, revisionBytes: 16_384,
 };
 export type NativeBudget = typeof nativeLimits;
@@ -39,7 +39,6 @@ export interface Receipt {
   evidenceIds: string[];
   references: string[];
   exchanges: Exchange[];
-  properties?: {label:string;value:string;url:string}[];
   source: string;
   cachedFrom?: string;
 }
@@ -151,27 +150,6 @@ async function collect(ctx: Context) {
   return record(ctx, match.cas === unknown ? [] : await directNiosh(match.cas, read));
 }
 
-// Only complete quantitative values or controlled solubility terms cross the model boundary.
-const propertyLabels=new Set(["Solubility","Density","Boiling Point","Melting Point","Dissociation Constants","pKa"]);
-const propertyValue=/^(?:(?:pKa\s*=?\s*)?[-+]?\d{1,6}(?:\.\d{1,8})?\s*(?:°?C|K|g\/mL|mg\/L|g\/L|g\/cm3)?|(?:very |slightly |freely |practically )?(?:soluble|insoluble|miscible|immiscible) in water)(?: at \d{1,3} ?°?C)?$/i;
-async function properties({session,target,read,receipt}:Context) {
-  const match=target!=="request" && session.matches.get(target);
-  if (!match) throw new AgentError("INVALID_CALL");
-  const cid=match.record.CID;
-  const body=await read("https://pubchem.ncbi.nlm.nih.gov/rest/pug_view/data/compound/"+cid+
-    "/JSON?heading=Chemical%20and%20Physical%20Properties",1024*1024);
-  let data;
-  try { data=body && JSON.parse(body)?.Record; }
-  catch { data=null; } // Malformed optional data provides no usable property.
-
-  const rows=data?.RecordNumber===cid ? physicalProperties(data.Section,
-    "https://pubchem.ncbi.nlm.nih.gov/compound/"+cid,propertyLabels).filter(row=>propertyValue.test(row.value)) : [];
-  if (!rows.length) receipt.outcome="empty";
-  receipt.properties=rows;
-  receipt.references=rows.map(row=>row.url);
-  return {values:rows.map(({label,value})=>({label,value}))};
-}
-
 type Handler = (ctx: Context) => unknown;
 function tool(purpose: string, limitation: string, source: string, permission: Permission,
   output: z.ZodType, handler: Handler, timeoutMs = 16_000, maxBytes = 1024 * 1024) {
@@ -197,8 +175,6 @@ export const registry = {
     z.strictObject({ status: z.enum(["calculated", "unsupported", "needs-information"]), model: z.string().nullable() }), local),
   pubchemIdentity: tool("Resolve identifiers and molecular properties", "Unique corroborated records only",
     "PubChem", "pubchem", identity, resolve, 16_000, 128 * 1024),
-  pubchemProperties: tool("Check solubility, dissociation and physical properties","Reference values only", "PubChem","pubchem",
-    z.object({values:z.array(z.object({label:z.string(),value:z.string()})).max(12)}),properties),
   pubchemSafety: tool("Retrieve PubChem hazard records", "Substance only", "PubChem", "pubchem", citations, collect),
   niosh: tool("Check CDC occupational exposure evidence", "Exact CAS only", "CDC NIOSH", "cdc", citations, collect),
   nioshViaPubchem: tool("Check deposited NIOSH evidence after CDC failure", "PubChem transport only",

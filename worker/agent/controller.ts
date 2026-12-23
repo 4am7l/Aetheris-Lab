@@ -40,11 +40,6 @@ export function callCeiling(state: Pick<AgentExecutionState, "resume">) {
 }
 
 export interface AgentExecutionState {
-  responseIssue?: "truncated" | "malformed" | "incomplete" | "schema" | "arguments" | "finishReason";
-  responseStage?: "joint" | "tools";
-  correctionUsed?: boolean;
-  findings?: import("./joint").Finding[];
-  pairResearch?: import("../../src/review").PreliminaryReport["research"];
   resume?: {
     model: string; end: number; attempts: number; next?: number; reason?: string; cooldown?: number;
     httpFailures?: number;
