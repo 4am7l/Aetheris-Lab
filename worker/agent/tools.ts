@@ -10,7 +10,7 @@ import { AgentError, executeStep, type AgentStep } from "./plan";
 export const nativeLimits = {
   calls: 10, functions: 15, external: 14, repeats: 1, toolMs: 16_000,
   durationMs: 180_000, requestBytes: 65_536, bytes: 32_768, tokens: 48_000,
-  outputTokens: 1024, failures: 2, resultBytes: 4096,
+  outputTokens: 3072, failures: 2, resultBytes: 4096,
   revisions: 2, replanCalls: 2, revisionBytes: 16_384,
 };
 export type NativeBudget = typeof nativeLimits;

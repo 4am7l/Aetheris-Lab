@@ -592,7 +592,7 @@ it("persists increasing cooldowns and never serves a failed run as an approved r
   expect(sql.prepare("SELECT * FROM public_assessment_drafts").get()).toBeUndefined();
 });
 
-it("retains a structure-based bilingual prediction through cron slices, zero-reference review and tracking",async()=>{
+it.each(["normal","MAX_TOKENS","MALFORMED_FUNCTION_CALL","missing","schema","invalidArgs","repeat"])("retains a structure-based bilingual prediction through cron slices, zero-reference review and tracking (%s)",async scenario=>{
   env.AUTO_RECOVERY="true";
   const {path,track}=await submit();
   const steps=["a","b"].map((input,i)=>({id:"s"+(i+1),input,capability:"inspect",dependencies:[],...capabilities.inspect}));
@@ -602,8 +602,16 @@ it("retains a structure-based bilingual prediction through cron slices, zero-ref
   const turns=[[{text:JSON.stringify({steps,research:{a:"pubchem",b:"pubchem"}})}],
     [call("inspect","a"),call("inspect","b")],[call("pubchemIdentity","a"),call("pubchemIdentity","b")],
     [call("refinePair","equilibrium")],[call("finish","request",{findings:[finding,{...finding,field:"hazards",basisB:"invented"}]})]];
+  let corrections=0;
   const searches:string[]=[];
   vi.stubGlobal("fetch",async(url:string)=>{
+    if(url.includes("googleapis.com") && turns.length===1 && scenario!=="normal" && (!corrections || scenario==="repeat")){
+      corrections++;
+      const candidate=scenario==="invalidArgs"?{finishReason:"STOP",content:{role:"model",parts:[{functionCall:{name:"finish",args:{}}}]}}
+        :scenario==="schema"?{finishReason:"STOP",content:{role:"model",parts:[]}}
+        :{finishReason:scenario==="missing"?"STOP":scenario==="repeat"?"MAX_TOKENS":scenario};
+      return Response.json({candidates:[candidate],usageMetadata:{totalTokenCount:100}});
+    }
     if(url.includes("googleapis.com"))return Response.json({candidates:[{finishReason:"STOP",
       content:{role:"model",parts:turns.shift()}}],usageMetadata:{totalTokenCount:100}});
     if(url.includes("europepmc")) {
@@ -617,6 +625,15 @@ it("retains a structure-based bilingual prediction through cron slices, zero-ref
   });
   await schedule();
   await drain();
+  if(scenario==="repeat"){
+    expect(corrections).toBe(2);
+    expect(execution().status).toBe("failed");
+    expect(progress().state.responseIssue).toBe("truncated");
+    expect(progress().state.evidence.length).toBeGreaterThan(0);
+    expect((await (await track()).json()).result).toBeUndefined();
+    return;
+  }
+  expect(corrections).toBe(scenario==="normal"?0:1);
   expect(execution().status).toBe("awaiting_human_review");
   expect(searches).toHaveLength(2);
   expect(new Set(searches).size).toBe(2);

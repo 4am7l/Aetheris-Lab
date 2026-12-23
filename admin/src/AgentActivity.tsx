@@ -58,7 +58,22 @@ export function AgentActivity({ id }: { id: string }) {
       {data.status === "interrupted" && <p role="alert">{t("Incomplete execution. Pending actions were not replayed.",
         "التنفيذ غير مكتمل. لم تُكرر الإجراءات المعلقة.")}</p>}
       {data.pending && <p>{t("Unconfirmed", "غير مؤكد")} · {label(data.pending)}</p>}
-      {data.failure && <p>{data.failure}</p>}
+      <p>{t("Saved evidence entries", "عناصر الأدلة المحفوظة")} · {data.evidence.length}</p>
+      {data.persistencePending && <p role="alert">{t("Final draft storage is unconfirmed. Check the saved execution before retrying.",
+        "لم يتأكد حفظ المسودة النهائية. راجع التنفيذ المحفوظ قبل إعادة المحاولة.")}</p>}
+      {data.responseIssue && <p role="status">
+        {data.responseStage === "joint" ? t("Joint assessment", "التقييم المشترك") : t("Tool selection", "اختيار الأداة")} · {({
+          truncated: t("Output token limit reached", "بلغ الرد حد الرموز"),
+          malformed: t("Malformed function call", "استدعاء دالة غير صالح"),
+          incomplete: t("Missing model content", "محتوى الرد مفقود"),
+          schema: t("Invalid response structure", "بنية الرد غير صالحة"),
+          arguments: t("Missing call or invalid arguments", "استدعاء مفقود أو معاملات غير صالحة"),
+          finishReason: t("Provider stopped generation", "أوقف المزود التوليد"),
+        })[data.responseIssue]}
+      </p>}
+      {data.correctionUsed && <p>{t("One correction scheduled", "جرت جدولة تصحيح واحد")}</p>}
+      {data.failure && <p>{data.failure === "BUDGET" ? t("Execution budget exhausted", "نفدت ميزانية التنفيذ")
+        : data.failure === "AI_INVALID_RESPONSE" ? t("Invalid model response. Automatic recovery stopped.", "رد النموذج غير صالح. توقف الاسترداد التلقائي.") : data.failure}</p>}
       {data.limitations.map((value, i) => <p key={i}>{label(value)}</p>)}
       {data.initial && <Fold title={t("Initial plan", "الخطة الأولية")}>
         {data.initial.plan.steps.map(s => <p key={s.id}>{s.id} · {label(s.capability)} · {s.input}</p>)}</Fold>}
