@@ -3,38 +3,54 @@ import type { Evidence, PreliminaryReport } from "../src/review";
 import { htmlText, retrieve } from "./sources";
 
 type RecordNote = NonNullable<PreliminaryReport["research"]>["records"][number];
-type Job = { url:string; parse:(body:string)=>RecordNote | RecordNote[] | undefined };
+type Job = { joint?:boolean; url:string; parse:(body:string)=>RecordNote | RecordNote[] | undefined };
 const clean = (text:string) => text.normalize("NFKC").toLowerCase().trim().replace(/\s+/g," ");
 const terms = (value:string) => " " + clean(value).replace(/[^a-z0-9]+/g," ").trim() + " ";
 
 function literatureRecords(body:string, names:string[]):RecordNote[] {
   const items:unknown = JSON.parse(body)?.resultList?.result;
   if (!Array.isArray(items)) return [];
-  return items.slice(0,5).flatMap(item => {
+  return items.slice(0,5).flatMap<RecordNote>(item => {
     if (item?.source !== "MED" || typeof item.id !== "string" || !/^\d{1,12}$/.test(item.id) ||
         typeof item.title !== "string" || !item.title.trim() || item.title.length > 600) return [];
     const abstract = typeof item.abstractText === "string" ? htmlText(item.abstractText.slice(0,18_000)) : "";
     const pair = names.map(terms);
-    const sentence = abstract.split(/(?<=[.!?])\s+/).find(line =>
+    const sentences = abstract.split(/(?<=[.!?])\s+/).filter(line =>
       line.length <= 850 && pair.every(name => terms(line).includes(name)) &&
-      /\b(react(?:s|ed|ion|ivity)?|incompatib\w*|precipitat\w*|neutraliz\w*)\b/i.test(line));
+      /\b(react(?:s|ed|ion|ivity)?|incompatib\w*|precipitat\w*|neutraliz\w*|miscible|immiscible|miscibility|solubility|dissolution|viscosity|density|interaction\w*|equilibri\w*)\b/i.test(line));
+    // Never promote title matches, negated effects or qualified fragments.
+    const effects = new Map<string,NonNullable<RecordNote["effect"]>>();
+    for (const [a,b] of [names,[...names].reverse()]) {
+      const subject = clean(a)+" and "+clean(b);
+      effects.set(subject+" are completely miscible","complete miscibility");
+      effects.set(subject+" are immiscible","phase separation");
+      effects.set(subject+" reacted exothermically","heat release");
+      effects.set(subject+" reacted to form a precipitate","precipitation");
+    }
+    const sentence = sentences[0];
     if (!sentence && !pair.every(name => terms(item.title).includes(name))) return [];
     // Only an explicit observation with both substances as the subjects is
     // eligible for automated interpretation. Other excerpts are reviewer leads.
-    const normalized = clean(sentence ?? "").replace(/\.$/, "");
-    const observation = [names, [...names].reverse()].reduce<RecordNote["observation"]>((found,[a,b]) => {
-      const subject = clean(a) + " and " + clean(b);
-      if (normalized === subject + " reacted" || normalized === clean(a) + " reacted with " + clean(b) ||
-          normalized === "a reaction was observed between " + subject)
-        return "reaction-observed";
-      if (normalized === subject + " did not react" || normalized === clean(a) + " did not react with " + clean(b) ||
-          normalized === "no reaction was observed between " + subject)
-        return "reaction-not-observed";
-      return found;
-    }, undefined);
-    return [{source:"Europe PMC", title:item.title, url:"https://europepmc.org/article/MED/"+item.id,
-      excerpt:sentence ?? "Europe PMC · PMID "+item.id, scope:observation?"pair":"lead", observation,
-      retrievedAt:new Date().toISOString()} satisfies RecordNote];
+    if (!sentence) return [{source:"Europe PMC",title:item.title,url:"https://europepmc.org/article/MED/"+item.id,
+      excerpt:"Europe PMC · PMID "+item.id,scope:"lead",retrievedAt:new Date().toISOString()} satisfies RecordNote];
+    if (sentences.length>4) return [];
+    return sentences.map(sentence=>{
+      const normalized = clean(sentence).replace(/\.$/, "");
+      const effect = effects.get(normalized);
+      const observation = [names, [...names].reverse()].reduce<RecordNote["observation"]>((found,[a,b]) => {
+        const subject = clean(a) + " and " + clean(b);
+        if (normalized === subject + " reacted" || normalized === clean(a) + " reacted with " + clean(b) ||
+            normalized === "a reaction was observed between " + subject)
+          return "reaction-observed";
+        if (normalized === subject + " did not react" || normalized === clean(a) + " did not react with " + clean(b) ||
+            normalized === "no reaction was observed between " + subject)
+          return "reaction-not-observed";
+        return found;
+      }, effect==="heat release" || effect==="precipitation" ? "reaction-observed" : undefined);
+      return {source:"Europe PMC", title:item.title, url:"https://europepmc.org/article/MED/"+item.id,
+        excerpt:sentence, scope:observation||effect?"pair":"lead", observation,effect,
+        retrievedAt:new Date().toISOString()} satisfies RecordNote;
+    });
   });
 }
 
@@ -78,7 +94,7 @@ export function researchJobs(input:RequestInput, report:PreliminaryReport, evide
       }});
     }
   }
-  if (names.every(n=>/^[a-z0-9 (),.-]{3,80}$/i.test(n))) {
+  if (names.every(n=>/^[\p{L}0-9 ()[\],.\x27+-]{2,100}$/u.test(n) && terms(n).trim())) {
     const lead=(title:string,url:string,excerpt:string):RecordNote=>({title,url,excerpt,scope:"lead",source:"Crossref",retrievedAt:new Date().toISOString()});
     const relevant=(title:unknown):title is string=>typeof title==="string" && title.length<=500 &&
       names.every(name=>terms(title).includes(terms(name)));
@@ -87,10 +103,10 @@ export function researchJobs(input:RequestInput, report:PreliminaryReport, evide
       const nameQuery='TITLE_ABS:"'+name+'"';
       return cas!=="Unknown" && validCas(cas) ? '('+nameQuery+' OR TITLE_ABS:"'+cas+'")' : nameQuery;
     });
-    const query=identities.join(" AND ")+" AND (reactivity OR incompatibility OR reaction)";
-    jobs.push({url:"https://www.ebi.ac.uk/europepmc/webservices/rest/search?format=json&resultType=core&pageSize=5&query="+encodeURIComponent(query),
+    const query=identities.join(" AND ")+" AND (reactivity OR incompatibility OR reaction OR miscibility OR solubility OR precipitation OR interaction OR dissolution OR miscible OR immiscible)";
+    jobs.push({joint:true,url:"https://www.ebi.ac.uk/europepmc/webservices/rest/search?format=json&resultType=core&pageSize=5&query="+encodeURIComponent(query),
       parse:body => literatureRecords(body,names)});
-    jobs.push({url:"https://api.crossref.org/works?rows=3&query.title="+encodeURIComponent(names.join(" ")+" reactivity"),
+    jobs.push({joint:true,url:"https://api.crossref.org/works?rows=3&query.title="+encodeURIComponent(names.join(" ")),
       parse(body){
         for (const item of JSON.parse(body)?.message?.items??[]) {
           if (relevant(item.title?.[0]) && /^10\.\d{4,9}\/[a-z0-9._()-]+$/i.test(item.DOI))
@@ -98,20 +114,22 @@ export function researchJobs(input:RequestInput, report:PreliminaryReport, evide
         }
       }});
   }
-  return [...new Map(jobs.map(job=>[job.url,job])).values()].sort((a,b)=>Number(a.url.includes("webbook.nist.gov"))-Number(b.url.includes("webbook.nist.gov")));
+  return [...new Map(jobs.map(job=>[job.url,job])).values()].sort((a,b)=>
+    Number(!!b.joint)-Number(!!a.joint) || Number(a.url.includes("webbook.nist.gov"))-Number(b.url.includes("webbook.nist.gov")));
 }
 
 export async function supplement(input:RequestInput, report:PreliminaryReport, evidence:Evidence[],
-  remaining:number, deadline:number, read=retrieve) {
-  const records:RecordNote[]=[];
+  remaining:number, deadline:number, read=retrieve, phase:"all"|"joint"|"substance"="all") {
+  const previous=phase==="substance"?report.research:undefined;
+  const records:RecordNote[]=[...previous?.records??[]];
   const attempts:{url:string;status:"retrieved"|"unverified"|"unavailable"}[]=[];
-  const jobs=researchJobs(input,report,evidence);
+  const jobs=researchJobs(input,report,evidence).filter(job=>phase==="all" || !!job.joint===(phase==="joint"));
   const hosts=new Set<string>();
   const stop=Math.min(deadline,Date.now()+6000);
   for (const job of jobs) {
     const host=new URL(job.url).hostname;
     if (attempts.length>=Math.min(4,remaining) || stop-Date.now()<250) break;
-    if (hosts.has(host) || (host==="api.crossref.org" && records.some(r=>r.source==="Europe PMC"))) continue;
+    if (hosts.has(host) || (host==="api.crossref.org" && records.some(r=>r.scope==="pair"))) continue;
     hosts.add(host);
     try {
       const body=await read(job.url,512*1024,AbortSignal.timeout(Math.min(2200,Math.max(1,stop-Date.now()))));
@@ -123,8 +141,8 @@ export async function supplement(input:RequestInput, report:PreliminaryReport, e
       attempts.push({url:job.url,status:entries.length?"retrieved":"unverified"});
     } catch { attempts.push({url:job.url,status:"unavailable"}); }
   }
-  if (attempts.length) {
-    report.research={records,attempts};
+  if (attempts.length || previous) {
+    report.research={records,attempts:[...previous?.attempts??[],...attempts]};
     applyDirectWarning(report);
     reconcileObservations(report);
   }
@@ -133,14 +151,25 @@ export async function supplement(input:RequestInput, report:PreliminaryReport, e
 function reconcileObservations(report:PreliminaryReport) {
   const proposal=report.mixture;
   if (!proposal || proposal.conflict) return;
-  const observations=report.research?.records.filter(record=>record.scope==="pair" && record.observation) ?? [];
+  const observations=report.research?.records.filter(record=>record.scope==="pair") ?? [];
+  const phases = new Set(observations.map(r=>r.effect));
+  if (phases.has("complete miscibility") && phases.has("phase separation")) {
+    proposal.evidenceConflict=true;
+    proposal.verdict="insufficient";
+    proposal.narrative.uncertainty=proposal.narrative.outcome={
+      en:"The abstracts disagree on miscibility. The study conditions require review.",
+      ar:"تختلف الملخصات بشأن الامتزاج. يجب مراجعة ظروف الدراسات."
+    };
+    return;
+  }
   const observed=observations.some(record=>record.observation==="reaction-observed");
   const notObserved=observations.some(record=>record.observation==="reaction-not-observed");
-  if (!observed && !(notObserved && proposal.support==="interaction")) return;
+
   for (const {url,title} of observations) {
     if (!proposal.sources.some(source=>source.url===url)) proposal.sources.push({url,title});
   }
-  if (notObserved) {
+  if (!observed && !notObserved) return;
+  if (notObserved && (observed || proposal.support==="interaction")) {
     proposal.evidenceConflict=true;
     proposal.verdict="insufficient";
     proposal.narrative.outcome={
@@ -154,7 +183,7 @@ function reconcileObservations(report:PreliminaryReport) {
     proposal.narrative.uncertainty=proposal.narrative.explanation;
     return;
   }
-  if (proposal.support==="insufficient") {
+  if (observed && proposal.support==="insufficient") {
     proposal.narrative.explanation={
       en:"An indexed abstract reports a reaction for this pair. The full study and its applicability to the submitted conditions require review.",
       ar:"يفيد ملخص مفهرس برصد تفاعل بين المادتين. تتطلب الدراسة الكاملة ومدى انطباقها على الظروف المقدمة مراجعة."

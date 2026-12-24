@@ -1,3 +1,4 @@
+import { interpret, observed, type Interpretation } from "./interpretation";
 import type { RequestInput, Solution } from "../src/domain";
 import type { PreliminaryReport } from "../src/review";
 import { chlorinePair } from "./mixture";
@@ -90,16 +91,33 @@ function candidates(input: RequestInput, m: NonNullable<PreliminaryReport["mixtu
   return options;
 }
 
-export function mixtureConclusion(input: RequestInput, report: PreliminaryReport, selection?: Process) {
+export function mixtureConclusion(input: RequestInput, report: PreliminaryReport, selection?: Process, interpretation?: Interpretation) {
   const m = report.mixture;
   if (!m) return;
   const a = m.identities.find(i => i.side === "A");
   const b = m.identities.find(i => i.side === "B");
   const { outcome, hazards, action, explanation } = m.narrative;
+  const chlorine = a && b && chlorinePair(input,a.cid,b.cid);
   if (m.evidenceConflict || m.conflict) return both(
-    "Conflicting evidence or input data prevent a reliable prediction. " + hazards.en + " " + action.en,
-    "يمنع التعارض في الأدلة أو البيانات التنبؤ الموثوق بالنتيجة. " + hazards.ar + " " + action.ar);
-  if (a && b && chlorinePair(input,a.cid,b.cid)) return both(
+    "Conflicting evidence or input data prevent a reliable prediction. " + (chlorine?"Toxic chlorine gas (Cl₂) may be released. ":"") + hazards.en + " " + action.en,
+    "يمنع التعارض في الأدلة أو البيانات التنبؤ الموثوق بالنتيجة. " + (chlorine?"قد ينطلق غاز الكلور السام (Cl₂). ":"") + hazards.ar + " " + action.ar);
+  const finding = observed(report.research);
+  const analysis = interpret(report.research,interpretation);
+  if (finding && a && b && !m.unresolved && present(input.a) && present(input.b)) {
+    const primary = analysis?.scope==="pair" ? analysis : finding;
+    const warning = m.support==="interaction" ? outcome : both("","");
+    const options=candidates(input,m);
+    const caution=options.get("acidOrganic") ?? options.get("oxidation");
+    const citation = " (PMID "+primary.url.split("/").at(-1)+")";
+    return both(
+      a.name+" + "+b.name+" — "+primary.en+citation+
+      " Study conditions may differ. Products and extent in these samples are unverified. "+
+      [warning.en,caution?.en,hazards.en,action.en].filter(Boolean).join(" "),
+      a.name+" + "+b.name+" — "+primary.ar+citation+
+      " قد تختلف ظروف الدراسة. لم تُثبت النواتج أو مدى التغير في العينتين. "+
+      [warning.ar,caution?.ar,hazards.ar,action.ar].filter(Boolean).join(" "));
+  }
+  if (chlorine) return both(
     "Toxic chlorine gas (Cl₂) may be released and cause lung injury. " +
       "Do not mix. If already mixed, move to fresh air and contact emergency services.",
     "قد ينطلق غاز الكلور السام (Cl₂) ويسبب إصابة الرئتين. لا تخلط المادتين. إذا حدث الخلط فانتقل إلى الهواء الطلق واتصل بالطوارئ.");
@@ -109,19 +127,27 @@ export function mixtureConclusion(input: RequestInput, report: PreliminaryReport
   }
   if (m.support === "model") return both(
     [outcome.en,hazards.en,action.en].join(" "),[outcome.ar,hazards.ar,action.ar].join(" "));
+  const lead = analysis?.scope==="lead" ? both(
+    analysis.en+" A mention alone cannot establish the outcome. ",
+    analysis.ar+" لا يكفي ذكر الموضوع لإثبات النتيجة. ") : both("","");
   const options = candidates(input,m);
   // Reject an unsupported model choice. The admin reader can still summarize the saved evidence.
-  if (selection && !options.has(selection)) return;
+  if (selection && !options.has(selection) && m.support!=="interaction") return;
   const chosen = selection && options.get(selection);
   const result = options.get("acidOrganic") ?? options.get("acidCarbonate") ?? chosen ?? options.values().next().value;
+  if (result && m.support==="interaction") return both(
+    [result.en,outcome.en,hazards.en,action.en].join(" "),[result.ar,outcome.ar,hazards.ar,action.ar].join(" "));
   if (result) return both(
-    result.en + " Keep separate pending specialist review.",
-    result.ar + " أبقِ المادتين منفصلتين لحين مراجعة مختص.");
+    result.en + " "+lead.en+"Keep separate pending specialist review.",
+    result.ar + " "+lead.ar+"أبقِ المادتين منفصلتين لحين مراجعة مختص.");
   if (m.support === "insufficient" && !m.unresolved && !report.research?.records.some(r => r.observation === "reaction-observed")) {
     const gap = m.narrative.missing;
     return both(
+      (a && b ? a.name+" + "+b.name+". " : "")+
+      (lead.en || (report.research?.records.some(r=>r.scope==="lead") ? "Co-mentions do not demonstrate interaction. " : "No verified joint observation is available. "))+
       "A reaction or physical change cannot be predicted reliably. Check " + gap.en.split("; ").slice(0,2).join(" and ") + ". Keep the substances separate pending review.",
-      "لا يمكن التنبؤ بثقة بتفاعل أو تغير فيزيائي. تحقّق من " + gap.ar.split("، ").slice(0,2).join(" و") + ". أبقِ المادتين منفصلتين لحين المراجعة.");
+      (a && b ? a.name+" + "+b.name+". " : "")+
+      lead.ar+"لا تتوفر ملاحظة موثقة للتفاعل المشترك. لا يمكن التنبؤ بثقة بتفاعل أو تغير فيزيائي. تحقّق من " + gap.ar.split("، ").slice(0,2).join(" و") + ". أبقِ المادتين منفصلتين لحين المراجعة.");
   }
   const detail = m.support === "interaction" ? outcome :
     m.unresolved ? outcome : explanation;

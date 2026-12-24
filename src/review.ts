@@ -68,6 +68,7 @@ export interface ResearchRecord {
   side?: SolutionSide;
   scope: "lead" | "substance" | "pair";
   source?: "Europe PMC" | "Crossref";
+  effect?: "heat release" | "precipitation" | "complete miscibility" | "phase separation";
   observation?: "reaction-observed" | "reaction-not-observed";
 }
 

@@ -1,3 +1,5 @@
+import { prepareJoint } from "./joint";
+import { interpret, interpretation, interpretationContext } from "../interpretation";
 import { processes } from "../mixtureConclusion";
 import { chlorinePair } from "../mixture";
 import { z } from "zod";
@@ -81,8 +83,9 @@ function declarations(available: Offer[], expand: Side[], chlorine: boolean, con
       : registry[name].purpose + ". " + registry[name].limitation,
     parameters: { type: "OBJECT", required: ["input"], properties: {
       ...(name === "finish" && conditions && { mixtureResult: {
-        type: "STRING", enum: processes,
-        description: "Select the most likely joint process from verified formulas and submitted conditions. Use uncertain if unsupported. No procedures. " + conditions,
+        type: "OBJECT", properties: { source: {type:"INTEGER"}, reasoning: {type:"STRING"} },
+        required: ["source","reasoning"],
+        description: conditions,
       } }),
       input: { type: "STRING", enum: chlorine && name === "finish" ? ["request","chlorineRelease"] : available.filter(o => o.name === name).map(o => o.input) },
     } },
@@ -108,7 +111,11 @@ async function turn(config: AIConfig, contents: unknown[], available: Offer[], s
       maxOutputTokens: Math.min(budget.outputTokens, budget.tokens - state.tokens) },
   });
   let body = encode(conditions);
-  if (conditions && new TextEncoder().encode(body).length > budget.requestBytes) body = encode();
+  if (conditions) {
+    const size = new TextEncoder().encode(body).length;
+    // Leave space for the original turn and maximum output near the token cap.
+    if (size > budget.requestBytes || size + budget.outputTokens > budget.tokens - state.tokens) body = encode();
+  }
   if (new TextEncoder().encode(body).length > budget.requestBytes) throw new AgentError("BUDGET");
   state.calls++;
   await reserve();
@@ -200,18 +207,18 @@ export async function nativeLoop(config: AIConfig, input: RequestInput, goal: Ag
         : !adaptive || offer.name !== "nioshViaPubchem");
     const expand = adaptive && !required ? (["a", "b"] as const).filter(side => expansion(session, research, side)) : [];
     if (!available.length) throw new AgentError("UNAUTHORIZED");
+    const finishing = available.some(o=>o.name==="finish");
+    if (finishing && checkpoint && permissions.has("pubchem")) {
+      await prepareJoint(session,state,deadline,checkpoint);
+    }
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(new DOMException("Provider deadline", "TimeoutError")),
       Math.min(30_000, remaining()));
     const chlorine = chlorinePair(input,session.matches.get("a")?.record.CID,session.matches.get("b")?.record.CID);
     // Keep notes and free-text identifiers local. Use only matched formulas and structured fields.
-    const conditions = available.some(o => o.name === "finish") && session.matches.size === 2 &&
-      budget.tokens - state.tokens > budget.outputTokens + 512 ? JSON.stringify((["a","b"] as const).map(side => ({
-        formula: session.matches.get(side)?.record.MolecularFormula?.slice(0,80),
-        aqueous: input[side].solvent === "Water", neat: ["Pure","Neat"].includes(input[side].solvent),
-        pH: input[side].ph,
-        classes: input[side].classifications,
-      }))) : undefined;
+    const conditions = finishing && session.matches.size===2 &&
+      budget.tokens-state.tokens > budget.outputTokens+1024
+      ? interpretationContext(input,state.joint?.research,session.matches) : undefined;
     const model = await turn(config, history, available, state, budget, abort.signal, expand, async () => {
       await checkpoint?.(state, "model_reserved", session);
       remaining();
@@ -249,10 +256,14 @@ export async function nativeLoop(config: AIConfig, input: RequestInput, goal: Ag
       const name = call.name as ToolName;
       const spec = registry[name];
       let args = call.args;
-      let process;
+      let process, analysis;
       if (name === "finish" && args && typeof args === "object" && "mixtureResult" in args) {
         const { mixtureResult, ...original } = args;
         process = z.enum(processes).safeParse(mixtureResult).data;
+        if (conditions) {
+          const candidate = interpretation.safeParse(mixtureResult).data;
+          if (candidate && interpret(state.joint?.research,candidate)) analysis = candidate;
+        }
         args = original;
       }
       const selected = chlorine && name === "finish" &&
@@ -271,12 +282,12 @@ export async function nativeLoop(config: AIConfig, input: RequestInput, goal: Ag
         throw new AgentError("INVALID_CALL");
       }
       if (name === "finish" && calls.length !== 1) throw new AgentError("INVALID_CALL");
-      return { call, offer, selected, process };
+      return { call, offer, selected, process, analysis };
     });
     // Preserve the complete model turn, including opaque signatures, only in transient history.
     if (!state.provider || state.provider === "gemini") history.push(model);
     const parts = [];
-    for (const { call, selected, process, offer: { name, input: target, step } } of batch) {
+    for (const { call, selected, process, analysis, offer: { name, input: target, step } } of batch) {
       if (adaptive && session.requests >= budget.external) throw new AgentError("BUDGET");
       const spec = registry[name];
       const start = Date.now();
@@ -287,7 +298,7 @@ export async function nativeLoop(config: AIConfig, input: RequestInput, goal: Ag
       const toolSignal = toolAbort.signal;
 
       const receipt: Receipt = {
-        id: crypto.randomUUID(), name, input: target, ...(process && { process }), ...(selected && { finding: "chlorineRelease" as const }), kind: spec.kind, source: spec.source,
+        id: crypto.randomUUID(), name, input: target, ...(analysis && { interpretation:analysis }), ...(process && { process }), ...(selected && { finding: "chlorineRelease" as const }), kind: spec.kind, source: spec.source,
         started: start, finished: start, durationMs: 0, outcome: "success",
         exchanges: [], references: [], evidenceIds: [],
       };

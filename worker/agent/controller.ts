@@ -40,6 +40,8 @@ export function callCeiling(state: Pick<AgentExecutionState, "resume">) {
 }
 
 export interface AgentExecutionState {
+  activeDeadline?: number;
+  joint?: { reserved: number; elapsed: number; research?: import("../../src/review").PreliminaryReport["research"] };
   resume?: {
     model: string; end: number; attempts: number; next?: number; reason?: string; cooldown?: number;
     httpFailures?: number;
@@ -70,7 +72,7 @@ export interface AgentExecutionState {
   failures: number;
 }
 
-export type Boundary = "model_reserved" | "plan_saved" | "revision_saved" | "tool_started"
+export type Boundary = "research_reserved" | "model_reserved" | "plan_saved" | "revision_saved" | "tool_started"
   | "waiting" | "http_reserved" | "tool_finished" | "terminal";
 export type Checkpoint = (state: AgentExecutionState, boundary: Boundary, session?: ScienceSession,
   receipt?: Receipt) => Promise<void>;
@@ -101,6 +103,7 @@ export async function runAgent(raw: unknown, config: AIConfig, options: Options 
   const ceiling = native ? { ...limits, ...nativeLimits, calls: callCeiling(state) } : limits;
   const budget = { ...ceiling, ...options.budget, ...native?.limits };
   const deadline = Math.min(options.deadline ?? Infinity, started + budget.durationMs, (options.leaseUntil ?? Infinity) - 15_000);
+  state.activeDeadline = deadline;
   function checkTime() {
     if (!(Date.now() < deadline)) throw new AgentError("BUDGET");
   }

@@ -615,3 +615,47 @@ it.each(["chlorineRelease","request"])("checks the verified aqueous pair at the 
   expect(report.mixture.narrative.outcome.ar).toContain("الكلور السام");
   expect(report.mixture.narrative.explanation.en.includes("The AI flagged")).toBe(selection==="chlorineRelease");
 });
+
+it.each(["interpreted","malformed","legacy"])("researches both identities on a resumed slice after initial expiry (%s)",async mode=>{
+  env.AUTO_RECOVERY="true";
+  const {path}=await submit({...sample,a:{...sample.a,name:"Alpha",formula:"C2H6O",cas:"Unknown"},
+    b:{...sample.b,name:"Beta",formula:"H2O"}});
+  const steps=["a","b"].map((input,i)=>({id:"s"+(i+1),capability:"inspect",input,dependencies:[],...capabilities.inspect}));
+  const turns=[["inspect","inspect"],["pubchemIdentity","pubchemIdentity"],["finish"]];
+  const reasoning="The abstract reports heat release. This may imply warming. Final temperature remains uncertain because composition and concentration may differ.";
+  let calls=0, reads=0, context="";
+  vi.stubGlobal("fetch",async(url:string,init:RequestInit)=>{
+    if (url.includes("/property/")) {
+      const first=/alpha/i.test(url);
+      return Response.json({PropertyTable:{Properties:[{CID:first?111:222,Title:first?"Alpha":"Beta",MolecularFormula:first?"C2H6O":"H2O"}]}});
+    }
+    if (url.includes("europepmc")) {
+      reads++;
+      return Response.json({resultList:{result:[{source:"MED",id:"123",title:"Synthetic observation",abstractText:"Alpha and Beta reacted exothermically."}]}});
+    }
+    if (!url.includes("googleapis.com")) return new Response(null,{status:404});
+    const extra=mode==="legacy"?{}:{mixtureResult:mode==="malformed"?{source:1,reasoning:"unsupported product"}:{source:1,reasoning}};
+    const parts=calls++===0?[{text:JSON.stringify({steps,research:{a:"pubchem",b:"pubchem"}})}]:
+      turns.shift()!.map((name,i)=>({functionCall:{name,args:name==="finish"?{input:"request",...extra}:{input:i?"b":"a"}}}));
+    context=String(init.body);
+    return Response.json({candidates:[{finishReason:"STOP",content:{role:"model",parts}}],usageMetadata:{totalTokenCount:100}});
+  });
+  await schedule();
+  await tick();
+  await tick();
+  const expired=progress().deadline+1000;
+  const now=vi.spyOn(Date,"now").mockReturnValue(expired);
+  try { await tick(); } finally { now.mockRestore(); }
+  expect(execution().status).toBe("awaiting_human_review");
+  expect(progress().state.activeDeadline).toBeGreaterThan(expired);
+  expect(progress().requests).toBeLessThanOrEqual(14);
+  expect([reads,calls]).toEqual([1,4]);
+  expect(context).toContain("heat release");
+  await login();
+  const {report}=await (await admin(path)).json();
+  expect(report.research.records[0].scope).toBe("pair");
+  expect(report.mixtureConclusion.en).toContain("heat release");
+  expect(report.mixtureConclusion.en.includes(reasoning)).toBe(mode==="interpreted");
+  expect(report.mixtureConclusion.en).not.toContain("unsupported product");
+  expect(report.mixtureConclusion.ar).toContain("حرارة");
+});

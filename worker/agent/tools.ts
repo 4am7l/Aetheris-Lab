@@ -27,6 +27,7 @@ interface Exchange {
   durationMs: number;
 }
 export interface Receipt {
+  interpretation?: import("../interpretation").Interpretation;
   process?: import("../mixtureConclusion").Process;
   finding?: "chlorineRelease";
   id: string;

@@ -111,17 +111,20 @@ export async function processAutonomous(db: D1Database, env: AIConfig, request: 
     return;
   }
   const { report, evidence } = validated;
-  // Supplemental records stay outside model context and cannot certify compatibility.
-  await supplement(input, report, evidence,
-    nativeLimits.external - loaded.data.requests, loaded.data.deadline);
-  // Evaluate after research so conflicts and direct warnings take precedence.
-  const process = loaded.data.state?.receipts.at(-1)?.process;
-  if (process) {
-    try {
-      report.mixtureConclusion = mixtureConclusion(input, report, process);
-    } catch {
-      // A supplementary interpretation must never prevent draft completion.
-    }
+  const state = loaded.data.state!;
+  const joint = state.joint;
+  // Never renew time at completion. The controller fenced this slice against
+  // both the execution lease and its own duration cap.
+  const stop = Math.min(state.activeDeadline ?? loaded.data.deadline,
+    Date.now() + 6000 - (joint?.elapsed ?? 0));
+  try {
+    report.research = joint?.research;
+    await supplement(input, report, evidence, Math.min(4-(joint?.reserved ?? 0),
+      nativeLimits.external-loaded.data.requests), stop, undefined, joint ? "substance" : "all");
+    const finish = state.receipts.at(-1);
+    report.mixtureConclusion = mixtureConclusion(input, report, finish?.process, finish?.interpretation);
+  } catch {
+    // Optional research or interpretation must never prevent draft completion.
   }
   // A rejected claim writes no draft. All dependent writes share the same D1 transaction.
   await db.batch([

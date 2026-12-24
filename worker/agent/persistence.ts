@@ -129,7 +129,7 @@ export async function runPersistentAgent(db: D1Database, request: string, config
   const prior = claimInfo?.resume ? await loadExecution(db, request, run) : null;
   if (claimInfo?.resume && (!prior || prior.status !== "running" || prior.data.pending ||
       !prior.data.state?.resume || prior.data.state.resume.end !== lease ||
-      !["waiting", "model_reserved", "plan_saved", "revision_saved"].includes(prior.data.boundary ?? ""))) return null;
+      !["waiting", "research_reserved", "model_reserved", "plan_saved", "revision_saved"].includes(prior.data.boundary ?? ""))) return null;
   const data: Snapshot = prior?.data ?? {
     goal: goalFor(input), deadline, permissions, version: null, requests: 0, usageUncertain: false,
     completed: [], fingerprints: [], matches: [], queries: [], failedQueries: [], callIds: [],
@@ -264,7 +264,7 @@ export async function runPersistentAgent(db: D1Database, request: string, config
     if (termination) delta.push(termination);
     delta.push({ type: "checkpoint_saved", outcome: status });
     // Arm a delayed continuation only at a boundary with no outstanding scientific work.
-    const safe = boundary === "model_reserved" || boundary === "plan_saved" || boundary === "revision_saved";
+    const safe = boundary === "research_reserved" || boundary === "model_reserved" || boundary === "plan_saved" || boundary === "revision_saved";
     const retryAt = state.resume?.next ?? (durable && safe ? until : null);
     const snapshot = JSON.stringify(data);
     const digest = await checksum(request, run, generation + 1, snapshot);

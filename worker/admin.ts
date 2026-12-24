@@ -132,7 +132,8 @@ async function detail(env: Env, id: string) {
   };
   // Older drafts remain immutable. Derive their summary only on private reads.
   if (result.report?.mixture && !result.report.mixtureConclusion) {
-    result.report.mixtureConclusion = mixtureConclusion(result.input, result.report);
+    try { result.report.mixtureConclusion = mixtureConclusion(result.input, result.report); }
+    catch { /* Older drafts remain readable without an optional summary. */ }
   }
   return json(result);
 }
