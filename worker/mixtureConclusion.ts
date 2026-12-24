@@ -127,9 +127,13 @@ export function mixtureConclusion(input: RequestInput, report: PreliminaryReport
   }
   if (m.support === "model") return both(
     [outcome.en,hazards.en,action.en].join(" "),[outcome.ar,hazards.ar,action.ar].join(" "));
+  const searches=report.research?.attempts.filter(a=>/^https:\/\/(?:www\.ebi\.ac\.uk|api\.crossref\.org)\//.test(a.url));
+  const unavailable=searches?.length && searches.every(a=>a.status==="unavailable");
   const lead = analysis?.scope==="lead" ? both(
     analysis.en+" A mention alone cannot establish the outcome. ",
-    analysis.ar+" لا يكفي ذكر الموضوع لإثبات النتيجة. ") : both("","");
+    analysis.ar+" لا يكفي ذكر الموضوع لإثبات النتيجة. ") : unavailable ? both(
+    "Joint literature was unavailable. The expected behavior has not been confirmed for these samples. ",
+    "تعذّر استرجاع الدراسات المشتركة. لم يُؤكَّد السلوك المتوقع لهاتين العينتين. ") : both("","");
   const options = candidates(input,m);
   // Reject an unsupported model choice. The admin reader can still summarize the saved evidence.
   if (selection && !options.has(selection) && m.support!=="interaction") return;

@@ -102,15 +102,18 @@ it("prioritizes joint searches even with a safety card and a title-only Europe P
   input.a.cas="67-56-1";
   evidence.push({...evidence[0],kind:"incompatibility",title:"Methanol · ILO-WHO ICSC via PubChem · 0057 · Chemical Dangers",
     url:evidence[0].url+"#Chemical%20Dangers"});
-  const hosts:string[]=[];
+  const endpoints:URL[]=[];
   const read=async(url:string)=>{
-    hosts.push(new URL(url).hostname);
+    endpoints.push(new URL(url));
     return JSON.stringify({resultList:{result:[{source:"MED",id:"987",title:"Methanol and Water"}]}});
   };
   await supplement(input,report,evidence,4,Date.now()-1,read);
-  expect(hosts).toEqual([]);
+  expect(endpoints).toEqual([]);
   await supplement(input,report,evidence,3,Date.now()+6000,read);
-  expect(hosts).toEqual(["www.ebi.ac.uk","api.crossref.org","chemicalsafety.ilo.org"]);
+  expect(endpoints[0].searchParams.get("query")).toContain('TITLE:"Methanol Water"~4');
+  expect(endpoints[0].searchParams.get("query")).toContain("TITLE_ABS:reaction");
+  expect(endpoints[1].searchParams.get("select")).toBe("DOI,title");
+  expect(endpoints.map(u=>u.hostname)).toEqual(["www.ebi.ac.uk","api.crossref.org","chemicalsafety.ilo.org"]);
   expect(report.research?.records[0].scope).toBe("lead");
   expect(mixtureConclusion(input,report)?.en).toContain("Co-mentions");
 });

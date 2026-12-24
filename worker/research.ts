@@ -98,15 +98,16 @@ export function researchJobs(input:RequestInput, report:PreliminaryReport, evide
     const lead=(title:string,url:string,excerpt:string):RecordNote=>({title,url,excerpt,scope:"lead",source:"Crossref",retrievedAt:new Date().toISOString()});
     const relevant=(title:unknown):title is string=>typeof title==="string" && title.length<=500 &&
       names.every(name=>terms(title).includes(terms(name)));
-    const identities=proposal.identities.map(({name,side})=>{
-      const cas=(side==="A"?input.a:input.b).cas;
-      const nameQuery='TITLE_ABS:"'+name+'"';
-      return cas!=="Unknown" && validCas(cas) ? '('+nameQuery+' OR TITLE_ABS:"'+cas+'")' : nameQuery;
-    });
-    const query=identities.join(" AND ")+" AND (reactivity OR incompatibility OR reaction OR miscibility OR solubility OR precipitation OR interaction OR dissolution OR miscible OR immiscible)";
+    // Search for close title mentions in either order. An unrestricted search
+    // across full texts can consume the entire per-request deadline. Match
+    // the scientific context in titles/abstracts, then bind both names again
+    // in the parser. Keep CAS checks for substance-level sources.
+    const context="reactivity incompatibility reaction miscibility solubility precipitation interaction dissolution miscible immiscible"
+      .split(" ").map(term=>"TITLE_ABS:"+term).join(" OR ");
+    const query='TITLE:"'+names.join(" ")+'"~4 AND ('+context+')';
     jobs.push({joint:true,url:"https://www.ebi.ac.uk/europepmc/webservices/rest/search?format=json&resultType=core&pageSize=5&query="+encodeURIComponent(query),
       parse:body => literatureRecords(body,names)});
-    jobs.push({joint:true,url:"https://api.crossref.org/works?rows=3&query.title="+encodeURIComponent(names.join(" ")),
+    jobs.push({joint:true,url:"https://api.crossref.org/works?rows=3&select=DOI,title&query.title="+encodeURIComponent(names.join(" ")),
       parse(body){
         for (const item of JSON.parse(body)?.message?.items??[]) {
           if (relevant(item.title?.[0]) && /^10\.\d{4,9}\/[a-z0-9._()-]+$/i.test(item.DOI))
