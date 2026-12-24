@@ -577,3 +577,37 @@ it("persists increasing cooldowns and never serves a failed run as an approved r
   expect(receipt).not.toHaveProperty("result");
   expect(sql.prepare("SELECT * FROM public_assessment_drafts").get()).toBeUndefined();
 });
+
+it.each(["chlorineRelease","request"])("checks the verified aqueous pair at the AI review step (%s)",async selection=>{
+  const common={...blankSolution,state:"Liquid",solvent:"Water",unit:"% w/w",quantity:"100",quantityUnit:"mL",temperature:"25",classifications:["Inorganic"]};
+  const {path}=await submit({
+    a:{...common,name:"Hydrochloric acid",formula:"HCl",cas:"7647-01-0",ph:"1",concentration:"1"},
+    b:{...common,name:"Sodium hypochlorite",formula:"NaOCl",cas:"7681-52-9",ph:"13",concentration:"12"},conditions:""
+  });
+  const steps=["a","b"].map((input,i)=>({id:"s"+(i+1),capability:"inspect",input,dependencies:[],...capabilities.inspect}));
+  const turns=[["inspect:a","inspect:b"],["pubchemIdentity:a","pubchemIdentity:b"],["finish:"+selection]];
+  let first=true, offered=false;
+  vi.stubGlobal("fetch",async(url:string,init:RequestInit)=>{
+    if(String(url).includes("pubchem.ncbi.nlm.nih.gov/rest/pug/compound/")){
+      const acid=/7647-01-0|Hydrochloric/i.test(String(url));
+      const record=acid?{CID:313,Title:"Hydrogen Chloride",MolecularFormula:"ClH"}:
+        {CID:23665760,Title:"Sodium Hypochlorite",MolecularFormula:"ClNaO"};
+      return Response.json({PropertyTable:{Properties:[record]}});
+    }
+    if(!String(url).includes("generativelanguage.googleapis.com")) return new Response(null,{status:404});
+    offered ||= String(init.body).includes("chlorineRelease");
+    const parts=first?[{text:JSON.stringify({steps,research:{a:"pubchem",b:"pubchem"}})}]:turns.shift()!.map(item=>{
+      const [name,input]=item.split(":");
+      return {functionCall:{name,args:{input}}};
+    });
+    first=false;
+    return Response.json({candidates:[{finishReason:"STOP",content:{role:"model",parts}}],usageMetadata:{totalTokenCount:100}});
+  });
+  await schedule();
+  await login();
+  const {report}=await (await admin(path)).json();
+  expect(offered).toBe(true);
+  expect(report.mixture.verdict).toBe("potential");
+  expect(report.mixture.narrative.outcome.ar).toContain("الكلور السام");
+  expect(report.mixture.narrative.explanation.en.includes("The AI flagged")).toBe(selection==="chlorineRelease");
+});

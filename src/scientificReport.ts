@@ -44,7 +44,7 @@ export type ScientificSectionInput = z.infer<typeof scientificSectionInputSchema
 export const findingCodes = [
   "identityRecords", "identityUnresolved", "molecularDescriptors", "propertyRecords", "recordedConditions",
   "aqueousScope", "methanolBalance", "saltBalance", "saltDissociation", "substanceSolubility",
-  "substanceReactivity", "occupationalHazards", "substanceFire", "substanceEnvironmental",
+  "chlorineRelease", "substanceReactivity", "occupationalHazards", "substanceFire", "substanceEnvironmental",
   "missingInputs", "modelUnavailable", "measurementUncertainty", "substanceScope", "reviewRequired",
 ] as const;
 export type FindingCode = typeof findingCodes[number];

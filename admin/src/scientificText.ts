@@ -45,6 +45,10 @@ const statements: Record<FindingCode, { en: string; ar: string }> = {
     en: "The cited solubility data apply to the reference substances and source conditions. Saturation and precipitation in the submitted formulation remain undetermined.",
     ar: "تنطبق بيانات الذوبانية المشار إليها على المواد المرجعية وظروف المصدر. ويظل التشبّع والترسّب في التركيبة المقدّمة غير محدّدين.",
   },
+  chlorineRelease: {
+    en: "Aqueous hydrochloric acid and sodium hypochlorite can release toxic chlorine gas. Do not mix. See the CDC / ATSDR reference in the mixture assessment.",
+    ar: "قد ينطلق غاز الكلور السام عند جمع محلولي حمض الهيدروكلوريك وهيبوكلوريت الصوديوم. لا تخلطهما. راجع مرجع CDC / ATSDR في تقييم المزيج.",
+  },
   substanceReactivity: {
     en: "The cited reactivity records document substance-level concerns. Compatibility for the submitted pair under the stated conditions remains unverified.",
     ar: "توثّق مراجع التفاعلية مخاطر مرتبطة بالمواد منفردةً. ويظل توافق المادتين في ظروف الطلب غير متحقق منه.",

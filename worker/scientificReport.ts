@@ -1,3 +1,4 @@
+import { chlorineReference } from "./mixture";
 import { isSaltBalance } from "../src/calculation";
 import type { RequestInput } from "../src/domain";
 import type { Evidence, PreliminaryReport } from "../src/review";
@@ -55,6 +56,9 @@ export function scientificContext(input: RequestInput, report: PreliminaryReport
     if (refs.length) add(topic, code, basis, refs, topic !== "properties" && topic !== "solubility");
   }
 
+  const joint = report.mixture;
+  const warning = joint?.support === "interaction" && joint.sources.some(s => s.url === chlorineReference.url);
+  if (warning) add("compatibility", "chlorineRelease", "interpretation", identities.map(i=>i.id));
   const calculation = report.calculation;
   if (calculation?.status === "calculated") {
     const refs = calculation.references.map((_, index) => "method-" + (index + 1));
@@ -88,6 +92,7 @@ export function scientificContext(input: RequestInput, report: PreliminaryReport
         solution, state, ...(state === "matched" ? { records } : {}),
       })),
       gaps: report.gaps,
+      ...(warning && { pairWarning: { source: chlorineReference, outcome: joint.narrative.outcome.en } }),
       declaredMethod: input.calculation?.kind,
       recordedConditions: {
         notesPresent: Boolean(input.conditions.trim() || input.a.notes.trim() || input.b.notes.trim()),

@@ -27,6 +27,7 @@ interface Exchange {
   durationMs: number;
 }
 export interface Receipt {
+  finding?: "chlorineRelease";
   id: string;
   name: ToolName;
   input: Target;

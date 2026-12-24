@@ -1,3 +1,4 @@
+import { chlorinePair } from "../mixture";
 import { z } from "zod";
 import type { RequestInput } from "../../src/domain";
 import { autonomousGeminiKey, type AIConfig } from "../ai";
@@ -72,11 +73,13 @@ function offers(plan: AgentPlan, research: Research, done: Set<string>, session:
   return available.filter(item => session.permissions.has(registry[item.name].permission));
 }
 
-function declarations(available: Offer[], expand: Side[]) {
+function declarations(available: Offer[], expand: Side[], chlorine: boolean) {
   const tools = [...new Set(available.map(o => o.name))].map(name => ({
-    name, description: registry[name].purpose + ". " + registry[name].limitation,
+    name, description: chlorine && name === "finish"
+      ? "CDC/ATSDR: hydrochloric acid and sodium hypochlorite solutions may release toxic chlorine. Check the verified aqueous pair. Select chlorineRelease for that possible hazard, or request to abstain. Neither choice certifies safety."
+      : registry[name].purpose + ". " + registry[name].limitation,
     parameters: { type: "OBJECT", required: ["input"], properties: {
-      input: { type: "STRING", enum: available.filter(o => o.name === name).map(o => o.input) },
+      input: { type: "STRING", enum: chlorine && name === "finish" ? ["request","chlorineRelease"] : available.filter(o => o.name === name).map(o => o.input) },
     } },
   }));
   if (!expand.length) return tools;
@@ -88,13 +91,13 @@ function declarations(available: Offer[], expand: Side[]) {
 
 async function turn(config: AIConfig, contents: unknown[], available: Offer[], state: AgentExecutionState,
   budget: NativeBudget, signal: AbortSignal, expand: Side[], reserve: () => Promise<void>,
-  context: unknown, recovery?: Recovery) {
+  context: unknown, chlorine: boolean, recovery?: Recovery) {
   const token = autonomousGeminiKey(config);
   if (!token) throw new GeminiFailure("AI_CONFIGURATION");
   if (state.calls >= budget.calls || state.tokens >= budget.tokens) throw new AgentError("BUDGET");
   const body = JSON.stringify({
     contents, systemInstruction: { parts: [{ text: instructions }] },
-    tools: [{ functionDeclarations: declarations(available, expand) }],
+    tools: [{ functionDeclarations: declarations(available, expand, chlorine) }],
     toolConfig: { functionCallingConfig: { mode: "ANY" } },
     generationConfig: { candidateCount: 1, thinkingConfig: { thinkingLevel: "LOW", includeThoughts: false },
       maxOutputTokens: Math.min(budget.outputTokens, budget.tokens - state.tokens) },
@@ -193,11 +196,12 @@ export async function nativeLoop(config: AIConfig, input: RequestInput, goal: Ag
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(new DOMException("Provider deadline", "TimeoutError")),
       Math.min(30_000, remaining()));
+    const chlorine = chlorinePair(input,session.matches.get("a")?.record.CID,session.matches.get("b")?.record.CID);
     const model = await turn(config, history, available, state, budget, abort.signal, expand, async () => {
       await checkpoint?.(state, "model_reserved", session);
       remaining();
     }, { goal, plan, research, required, completed: [...done], observations: observations(session),
-      limitations: state.limitations, results: [...cache.values()] },
+      limitations: state.limitations, results: [...cache.values()] }, chlorine,
     checkpoint ? { state, deadline, session, checkpoint, budget } : undefined)
       .finally(() => clearTimeout(timer));
     remaining();
@@ -229,7 +233,9 @@ export async function nativeLoop(config: AIConfig, input: RequestInput, goal: Ag
       if (!Object.hasOwn(registry, call.name)) throw new AgentError("UNAUTHORIZED");
       const name = call.name as ToolName;
       const spec = registry[name];
-      const parsed = spec.input.safeParse(call.args);
+      const selected = chlorine && name === "finish" &&
+        z.strictObject({input:z.literal("chlorineRelease")}).safeParse(call.args).success;
+      const parsed = spec.input.safeParse(selected ? {input:"request"} : call.args);
       if (!parsed.success || (call.id && seen.has(call.id))) throw new AgentError("INVALID_CALL");
       if (call.id) seen.add(call.id);
       if (!permissions.has(spec.permission)) throw new AgentError("UNAUTHORIZED");
@@ -243,12 +249,12 @@ export async function nativeLoop(config: AIConfig, input: RequestInput, goal: Ag
         throw new AgentError("INVALID_CALL");
       }
       if (name === "finish" && calls.length !== 1) throw new AgentError("INVALID_CALL");
-      return { call, offer };
+      return { call, offer, selected };
     });
     // Preserve the complete model turn, including opaque signatures, only in transient history.
     if (!state.provider || state.provider === "gemini") history.push(model);
     const parts = [];
-    for (const { call, offer: { name, input: target, step } } of batch) {
+    for (const { call, selected, offer: { name, input: target, step } } of batch) {
       if (adaptive && session.requests >= budget.external) throw new AgentError("BUDGET");
       const spec = registry[name];
       const start = Date.now();
@@ -259,7 +265,7 @@ export async function nativeLoop(config: AIConfig, input: RequestInput, goal: Ag
       const toolSignal = toolAbort.signal;
 
       const receipt: Receipt = {
-        id: crypto.randomUUID(), name, input: target, kind: spec.kind, source: spec.source,
+        id: crypto.randomUUID(), name, input: target, ...(selected && { finding: "chlorineRelease" as const }), kind: spec.kind, source: spec.source,
         started: start, finished: start, durationMs: 0, outcome: "success",
         exchanges: [], references: [], evidenceIds: [],
       };

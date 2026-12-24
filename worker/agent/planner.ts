@@ -32,7 +32,7 @@ const instructions = [
 export function geminiPlanner(config: AIConfig, recovery?: Recovery): AgentPlanner {
   return ({ goal, budget, native, requestBytes }, signal) => structuredRequest(config, {
     instructions: instructions + (native
-      ? " Choose research per side after inspection. Use none for insufficient identifiers, pubchem for identity and optional hazards, occupational to also allow CDC NIOSH. Research requires identity lookup."
+      ? " Choose research per side after inspection. Use none for insufficient identifiers, pubchem for identity and optional hazards, occupational to also allow CDC NIOSH. Research requires identity lookup. For mixture assessment choose pubchem or occupational for each side with CAS and name, even when other conditions are incomplete."
       : ""),
     schema: native ? nativePlan : planSchema,
     data: { goal, capabilities, sides: eligible(goal), budget },

@@ -145,7 +145,10 @@ export function ReviewForm({ request, busy, onSubmit, failure }: {
   return (
     <section className="panel admin-section">
       <h2 id="review-decision">{t("reviewDecision")}</h2>
-      {request.report?.autonomous?.limited && <Notice kind="warning">{lang === "ar"
+      {limited && <Notice kind="warning">{supported("potential")
+        ? (lang === "ar" ? "الأدلة محدودة، ويمكن اعتماد تحذير عدم التوافق المحتمل بعد المراجعة." :
+          "Evidence is limited. A supported potential incompatibility warning can be approved after review.")
+        : lang === "ar"
         ? "توجد ثغرات في الأدلة. يقتصر النشر على نتيجة «معلومات غير كافية»."
         : "Evidence gaps limit publication to an Insufficient information result."}</Notice>}
       <form ref={form} onInvalidCapture={event => {

@@ -1,3 +1,4 @@
+import { chlorineReference } from "./mixture";
 import { publicationDecision, baseClass, independentSource } from "../src/mixture";
 import { z } from "zod";
 import {
@@ -182,6 +183,8 @@ async function decide(request: Request, env: Env, requestId: string, reviewer: s
       const independent = externalSources.some(s=>independentSource(s.url,known));
       const safe = publicationDecision(proposal, !!draft?.autonomous?.limited, mixture.verdict, mixture.narrative, independent);
       authored.classification = baseClass[safe.verdict];
+      if (safe.verdict === "potential" && safe.supported && proposal.support === "interaction" &&
+          proposal.sources.some(s => s.url === chlorineReference.url)) sources.push(chlorineReference);
       joint = { verdict: safe.verdict, narrative: safe.narrative, identities: proposal.identities,
         support: safe.verdict === "insufficient" ? "insufficient" :
           independent && safe.verdict !== proposal.verdict ? "reviewed" : proposal.support,

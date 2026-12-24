@@ -1,3 +1,4 @@
+import { scientificContext } from "../worker/scientificReport";
 import { it, expect } from "vitest";
 import { blankSolution, publicInputSchema, type RequestInput } from "./domain";
 import { assessMixture } from "../worker/mixture";
@@ -123,4 +124,24 @@ it("allows empty, null and single-language joint assessments without publishing 
   expect(publicationDecision(conflict,false,"insufficient",edits,true).narrative.outcome.en).toBe("");
   const single=mixtureReview.parse({confirmed:true,narrative:{outcome:{en:"Incompatible."}}}).narrative;
   expect(publicationDecision(proposal,false,"incompatible",single,false).narrative.outcome).toEqual({en:"Incompatible.",ar:""});
+});
+
+it("keeps an evidence-backed chlorine warning in either order even with missing conditions",()=>{
+  const common = {...sample, quantity:"100",quantityUnit:"mL",temperature:"25",unit:"% w/w",classifications:["Inorganic"]} as const;
+  const acid = {...common,name:"Hydrochloric acid",cas:"7647-01-0",formula:"HCl",ph:"1",concentration:"1"};
+  const bleach = {...common,name:"Sodium hypochlorite",cas:"7681-52-9",formula:"NaOCl",ph:"13",concentration:"12"};
+  for(const reverse of [true,false]){
+    const data=publicInputSchema.parse({a:reverse?bleach:acid,b:reverse?acid:bleach,conditions:""});
+    const {report,evidence}=fixture(data,reverse?[23665760,313]:[313,23665760]);
+    report.autonomous={limited:true,limitations:[]};
+    const result=report.mixture=assessMixture(data,report,evidence);
+    expect(result.verdict).toBe("potential");
+    expect(result.narrative.outcome.ar).toContain("غاز الكلور السام");
+    expect(result.narrative.outcome.en).toContain("chlorine gas");
+    expect(publicationDecision(result,true,result.verdict,result.narrative,false).supported).toBe(true);
+    expect(scientificContext(data,report,evidence).candidates).toContainEqual(expect.objectContaining({code:"chlorineRelease",required:true}));
+    expect(assessMixture(data,report,evidence.slice(1)).verdict).toBe("insufficient");
+    const wrong={...data,b:{...data.b,cas:"1310-73-2"}};
+    expect(assessMixture(wrong,report,evidence).narrative.outcome.en).not.toContain("chlorine gas");
+  }
 });

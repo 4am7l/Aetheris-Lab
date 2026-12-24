@@ -72,6 +72,12 @@ export function validateAssessment(input: RequestInput, data: Snapshot) {
     limited: Boolean(report.gaps.length || state.limitations.length || (input.calculation && calculation.status !== "calculated")) };
   report.mixture = assessMixture(input, report, evidence);
   const context = scientificContext(input, report, evidence);
+  if (state.receipts.at(-1)?.finding === "chlorineRelease" &&
+      context.candidates.some(c=>c.code === "chlorineRelease")) {
+    const explanation = report.mixture.narrative.explanation;
+    explanation.en = "The AI flagged possible chlorine release based on the verified pair. " + explanation.en;
+    explanation.ar = "حدّد الذكاء الاصطناعي احتمال انطلاق الكلور بعد التحقق من هوية المادتين. " + explanation.ar;
+  }
   report.wasteAssessment = assembleWasteDraft(context.data.waste);
   report.scientificReport = assembleScientificReport(context, context.candidates.map(c => c.code), "evidence-review");
   return { report, evidence };
