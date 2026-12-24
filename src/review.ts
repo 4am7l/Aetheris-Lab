@@ -77,6 +77,7 @@ export interface PreliminaryReport {
     attempts: {url:string;status:"retrieved"|"unverified"|"unavailable"}[];
   };
   mixture?: Proposal;
+  mixtureConclusion?: { en: string; ar: string };
   autonomous?: { limited: boolean; limitations: string[] };
   identities: Identity[];
   gaps: EvidenceGap[];

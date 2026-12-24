@@ -586,7 +586,7 @@ it.each(["chlorineRelease","request"])("checks the verified aqueous pair at the 
   });
   const steps=["a","b"].map((input,i)=>({id:"s"+(i+1),capability:"inspect",input,dependencies:[],...capabilities.inspect}));
   const turns=[["inspect:a","inspect:b"],["pubchemIdentity:a","pubchemIdentity:b"],["finish:"+selection]];
-  let first=true, offered=false;
+  let first=true, offered=false, calls=0;
   vi.stubGlobal("fetch",async(url:string,init:RequestInit)=>{
     if(String(url).includes("pubchem.ncbi.nlm.nih.gov/rest/pug/compound/")){
       const acid=/7647-01-0|Hydrochloric/i.test(String(url));
@@ -595,10 +595,11 @@ it.each(["chlorineRelease","request"])("checks the verified aqueous pair at the 
       return Response.json({PropertyTable:{Properties:[record]}});
     }
     if(!String(url).includes("generativelanguage.googleapis.com")) return new Response(null,{status:404});
-    offered ||= String(init.body).includes("chlorineRelease");
+    calls++;
+    offered ||= String(init.body).includes("chlorineRelease") && String(init.body).includes("mixtureResult");
     const parts=first?[{text:JSON.stringify({steps,research:{a:"pubchem",b:"pubchem"}})}]:turns.shift()!.map(item=>{
       const [name,input]=item.split(":");
-      return {functionCall:{name,args:{input}}};
+      return {functionCall:{name,args:{input,...(name==="finish" && {mixtureResult: selection==="request" ? {invalid:true} : "precipitation"})}}};
     });
     first=false;
     return Response.json({candidates:[{finishReason:"STOP",content:{role:"model",parts}}],usageMetadata:{totalTokenCount:100}});
@@ -607,6 +608,9 @@ it.each(["chlorineRelease","request"])("checks the verified aqueous pair at the 
   await login();
   const {report}=await (await admin(path)).json();
   expect(offered).toBe(true);
+  expect(calls).toBe(4);
+  expect(report.mixtureConclusion.en).toContain("Cl₂");
+  expect(report.mixtureConclusion.ar).toContain("الكلور");
   expect(report.mixture.verdict).toBe("potential");
   expect(report.mixture.narrative.outcome.ar).toContain("الكلور السام");
   expect(report.mixture.narrative.explanation.en.includes("The AI flagged")).toBe(selection==="chlorineRelease");

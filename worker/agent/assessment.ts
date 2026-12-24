@@ -1,3 +1,4 @@
+import { mixtureConclusion } from "../mixtureConclusion";
 import { supplement } from "../research";
 import { nativeLimits } from "./tools";
 import { assessMixture } from "../mixture";
@@ -98,9 +99,11 @@ export async function processAutonomous(db: D1Database, env: AIConfig, request: 
   const original = await db.prepare("SELECT input_json FROM public_requests WHERE id=?")
     .bind(request).first<{ input_json: string }>();
   if (!original) return;
+  let input: RequestInput;
   let validated: ReturnType<typeof validateAssessment>;
   try {
-    validated = validateAssessment(publicInputSchema.parse(JSON.parse(original.input_json)), loaded.data);
+    input = publicInputSchema.parse(JSON.parse(original.input_json));
+    validated = validateAssessment(input, loaded.data);
   } catch {
     await db.prepare(`UPDATE public_agent_runs SET status='failed',finished_at=?,failure_code='VALIDATION_FAILED'
       WHERE id=? AND request_id=? AND status='running' AND lease_until>strftime('%Y-%m-%dT%H:%M:%fZ','now')`)
@@ -109,8 +112,17 @@ export async function processAutonomous(db: D1Database, env: AIConfig, request: 
   }
   const { report, evidence } = validated;
   // Supplemental records stay outside model context and cannot certify compatibility.
-  await supplement(publicInputSchema.parse(JSON.parse(original.input_json)), report, evidence,
+  await supplement(input, report, evidence,
     nativeLimits.external - loaded.data.requests, loaded.data.deadline);
+  // Evaluate after research so conflicts and direct warnings take precedence.
+  const process = loaded.data.state?.receipts.at(-1)?.process;
+  if (process) {
+    try {
+      report.mixtureConclusion = mixtureConclusion(input, report, process);
+    } catch {
+      // A supplementary interpretation must never prevent draft completion.
+    }
+  }
   // A rejected claim writes no draft. All dependent writes share the same D1 transaction.
   await db.batch([
     db.prepare(`INSERT INTO public_assessment_drafts(run_id,report_json,created_at)

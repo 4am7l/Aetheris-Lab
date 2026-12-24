@@ -195,6 +195,8 @@ function RequestReview({ id, csrfToken }: { id: string; csrfToken: string }) {
     gcTime: 0,
   });
   const request = detail.isSuccess ? detail.data : undefined;
+  const language = useLanguage();
+  const conclusion = request?.report?.mixtureConclusion;
   const archived = Boolean(request?.archivedAt);
   const queuePath = archived ? "/?view=archive" : "/";
 
@@ -225,6 +227,15 @@ function RequestReview({ id, csrfToken }: { id: string; csrfToken: string }) {
             <div><span>{t("created")}</span><strong><DateLabel value={request.createdAt} /></strong></div>
             <div><span>{t("status")}</span><strong className="assessment-badge">{t(statusLabel[request.status])}</strong></div>
           </div>
+          {request.run?.status === "completed" && conclusion && (
+            <section className="panel admin-section" aria-labelledby="mixture-result">
+              <h2 id="mixture-result">{language === "ar" ? "ناتج دمج المواد" : "Mixture Result"}</h2>
+              <p className="muted">{[request.input.a,request.input.b].map((s,i) =>
+                <span key={i}>{i === 1 && " + "}<bdi>{s.name}</bdi>{s.concentration !== "Unknown" && s.unit !== "Unknown" &&
+                  <> · <bdi dir="ltr">{s.concentration} {s.unit}</bdi></>}</span>)}</p>
+              <p>{conclusion[language]}</p>
+            </section>
+          )}
           {request.approvedResult && <ApprovedResultPanel admin result={request.approvedResult} />}
           <AgentReport request={request}>
             <div className="assessment-actions">

@@ -1,3 +1,4 @@
+import { mixtureConclusion } from "./mixtureConclusion";
 import { chlorineReference } from "./mixture";
 import { publicationDecision, baseClass, independentSource } from "../src/mixture";
 import { z } from "zod";
@@ -129,6 +130,10 @@ async function detail(env: Env, id: string) {
     canRetry: row.provider !== "autonomous-gemini" && !row.archivedAt && row.status === "Pending Review" && env.AGENT_ENABLED === "true" &&
       (row.runStatus === "failed" || (row.runStatus === "unconfigured" && Boolean(providerFor(env)))),
   };
+  // Older drafts remain immutable. Derive their summary only on private reads.
+  if (result.report?.mixture && !result.report.mixtureConclusion) {
+    result.report.mixtureConclusion = mixtureConclusion(result.input, result.report);
+  }
   return json(result);
 }
 
