@@ -239,7 +239,10 @@ describe("adaptive plans with mocked Gemini, PubChem and CDC", () => {
     ["no progress", r => ({ ...r, change: { require: "pubchemIdentity", input: "a" } })],
   ];
   it.each(invalid)("rejects %s without altering history", async (_, change) => {
-    const { state, urls } = await scenario({ turns: [inspect, identify, safety, cdc], change });
+    // Keep the full graph validator under test by leaving a legal step pending.
+    const normalize = { id: "s3", input: "a", capability: "normalize", dependencies: [], ...capabilities.normalize };
+    const { state, urls } = await scenario({ turns: [inspect, identify, safety, cdc], change,
+      input: { ...sample, a: { ...sample.a, temperature: "20" } }, start: { ...plan, steps: [a, b, normalize] } });
     expect(state.phase).toBe("failed");
     expect(state.events).toContainEqual({ type: "revision_rejected" });
     expect(state.revisions).toHaveLength(0);
@@ -261,9 +264,8 @@ describe("adaptive plans with mocked Gemini, PubChem and CDC", () => {
     let previous: Revision;
     const { state } = await scenario({ turns: [inspect, identify, safety, cdc], cdc: 503,
       change: r => {
-        if (r.parentVersion === 0) previous = r;
-        else return mode === "duplicate" ? previous : { ...r, research };
-        return r;
+        if (r.parentVersion === 0) { previous = r; return r.change; }
+        return mode === "duplicate" ? previous : { ...r, research };
       } });
     expect(state.phase).toBe("failed");
     expect(state.revisions).toHaveLength(1);
@@ -352,24 +354,25 @@ describe("adaptive plans with mocked Gemini, PubChem and CDC", () => {
   });
 });
 
-it("resumes the six-step scope checkpoint on call seven without reissuing completed work", async () => {
+it.each(["scope", "insufficient"] as const)("resumes a six-step %s checkpoint on call seven", async trigger => {
   const input = { ...sample, a: { ...sample.a, temperature: "20" },
     b: { ...sample.b, cas: "7732-18-5", temperature: "20" } };
   const graph = planSchema.parse({ steps: [a, b, ...(["normalize", "reference"] as const).flatMap((capability, n) =>
     ["a", "b"].map((side, i) => ({ id: "s" + (3 + n * 2 + i), capability, input: side,
       dependencies: ["s" + (1 + n * 2 + i)], ...capabilities[capability] }))) ] });
-  const receipt: Receipt = { name: "pubchemIdentity", input: "a", id: crypto.randomUUID(), source: "PubChem",
-    kind: "external", outcome: "success", evidenceIds: [crypto.randomUUID()], exchanges: [], references: [],
+  const receipt: Receipt = { name: trigger === "scope" ? "pubchemIdentity" : "pubchemSafety", input: "a", id: crypto.randomUUID(), source: "PubChem",
+    kind: "external", outcome: "success", evidenceIds: Array.from({ length: trigger === "scope" ? 1 : 3 }, () => crypto.randomUUID()), exchanges: [], references: [],
     started: 1, finished: 2, durationMs: 1 };
   const deadline = Date.now() + 30000;
   const state: AgentExecutionState = {
     phase: "evaluating", calls: 6, tokens: 12000, failures: 0, functionCalls: 9, replanCalls: 0,
     revisions: [], events: [], limitations: [], results: [], receipts: [receipt],
-    evidence: [{ id: receipt.evidenceIds[0], solution: "A", source: "PubChem", kind: "identity",
+    evidence: receipt.evidenceIds.map(id => ({ id, solution: "A", source: "PubChem",
+      kind: trigger === "scope" ? "identity" : "incompatibility",
       title: "Ethanol", url: "https://pubchem.ncbi.nlm.nih.gov/compound/702", excerpt: "CID 702",
-      retrievedAt: new Date().toISOString() }],
+      retrievedAt: new Date().toISOString() })),
     resume: { model: "gemini-3.5-flash-lite", end: deadline, attempts: 6,
-      gap: { trigger: "scope", input: "a", receipt, choices: ["niosh"] } },
+      gap: { trigger, input: "a", receipt, choices: ["niosh"] } },
   };
   const fetchMock = vi.fn(async () => Response.json({ usageMetadata: { totalTokenCount: 100 },
     candidates: [{ finishReason: "STOP", content: { role: "model", parts: [
@@ -382,7 +385,8 @@ it("resumes the six-step scope checkpoint on call seven without reissuing comple
     deadline, true, async (_, boundary) => { saved.push(boundary); });
   expect(fetchMock).toHaveBeenCalledTimes(1);
   expect(state.calls).toBe(7);
-  expect(state.revisions[0]).toMatchObject({ graph, research: { a: "occupational", b: "pubchem" } });
+  expect(state.revisions[0]).toMatchObject({ graph, trigger, observation: { receipt: receipt.id, evidence: receipt.evidenceIds },
+    research: { a: "occupational", b: "pubchem" } });
   expect(state.resume?.required).toEqual({ require: "niosh", input: "a" });
   expect(saved.slice(-2)).toEqual(["revision_saved", "waiting"]);
 });

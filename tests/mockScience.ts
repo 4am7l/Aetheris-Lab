@@ -36,7 +36,8 @@ export function mockScience(hook?: (stage: string) => void) {
       const data = JSON.parse(body.contents[0].parts[0].text);
       hook?.(body.tools ? "turn" : data.trigger ? "revision" : "plan");
       const { id, parentVersion, trigger, observation, graph, choices } = data;
-      const proposal = trigger ? { id, parentVersion, trigger, observation, graph, ...choices[0],
+      const proposal = trigger && choices.length === 1 && choices[0].change.require === "niosh"
+        && graph.steps.every((step: { id: string }) => data.completed.includes(step.id)) ? choices[0].change : trigger ? { id, parentVersion, trigger, observation, graph, ...choices[0],
         completion: "validate then request human review" } : { steps, research: { a: "pubchem", b: "none" } };
       const parts = body.tools ? turns.shift()!.map((item, i) => {
         const [name, input] = item.split(":");
