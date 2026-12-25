@@ -1,3 +1,7 @@
+import { nativeLoop } from "../worker/agent/native";
+import { goalFor, planSchema } from "../worker/agent/plan";
+import { nativeLimits, type Receipt } from "../worker/agent/tools";
+import type { AgentExecutionState } from "../worker/agent/controller";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runAgent } from "../worker/agent/controller";
 import { capabilities } from "../worker/agent/plan";
@@ -69,7 +73,8 @@ async function scenario(s: Scenario) {
         const { id, parentVersion, trigger, observation, graph, choices } = data;
         const revision: Revision = { id, parentVersion, trigger, observation, graph, ...choices[0],
           completion: "validate then request human review" };
-        const result = s.change ? s.change(revision) : revision;
+        const compact = body.generationConfig.responseJsonSchema.properties.require;
+        const result = s.change ? s.change(revision) : compact ? revision.change : revision;
         parts = [{ text: JSON.stringify(result) }];
       }
       return Response.json({ candidates: [{ finishReason: "STOP", content: { role: "model", parts } }],
@@ -187,6 +192,22 @@ describe("adaptive plans with mocked Gemini, PubChem and CDC", () => {
     expect(state.results[2].value).toMatchObject({ status: "unsupported" });
     expect(state.replanCalls).toBe(0);
   });
+
+  it("binds a completed scope expansion to the original identity and immutable graph", async () => {
+    const { state, revisions } = await scenario({ turns: [inspect, identify, expand, cdc, finish] });
+    expect(JSON.parse(revisions[0]).generationConfig.responseJsonSchema.required).toEqual(["require", "input"]);
+    expect(state.revisions[0]).toMatchObject({ graph: { steps: [a, b] }, parentVersion: 0,
+      observation: { receipt: state.receipts[2].id, evidence: state.receipts[2].evidenceIds },
+      change: { require: "niosh", input: "a" }, research: { a: "occupational", b: "none" } });
+    expect(state.phase).toBe("awaiting_human_review");
+  });
+
+  it.each([{ require: "niosh", input: "b" }, { require: "niosh", input: "a", graph: {} }])(
+    "rejects an unoffered scope response %j", async response => {
+      const { state } = await scenario({ turns: [inspect, identify, expand], change: () => response });
+      expect(state.failure).toBe("INVALID_REVISION");
+      expect(state.revisions).toHaveLength(0);
+    });
 
   it("uses a revised dependency graph for pending steps", async () => {
     const normalize = { id: "s3", input: "a", capability: "normalize", dependencies: [], ...capabilities.normalize };
@@ -329,4 +350,39 @@ describe("adaptive plans with mocked Gemini, PubChem and CDC", () => {
       expect(revisions).toHaveLength(0);
     }
   });
+});
+
+it("resumes the six-step scope checkpoint on call seven without reissuing completed work", async () => {
+  const input = { ...sample, a: { ...sample.a, temperature: "20" },
+    b: { ...sample.b, cas: "7732-18-5", temperature: "20" } };
+  const graph = planSchema.parse({ steps: [a, b, ...(["normalize", "reference"] as const).flatMap((capability, n) =>
+    ["a", "b"].map((side, i) => ({ id: "s" + (3 + n * 2 + i), capability, input: side,
+      dependencies: ["s" + (1 + n * 2 + i)], ...capabilities[capability] }))) ] });
+  const receipt: Receipt = { name: "pubchemIdentity", input: "a", id: crypto.randomUUID(), source: "PubChem",
+    kind: "external", outcome: "success", evidenceIds: [crypto.randomUUID()], exchanges: [], references: [],
+    started: 1, finished: 2, durationMs: 1 };
+  const deadline = Date.now() + 30000;
+  const state: AgentExecutionState = {
+    phase: "evaluating", calls: 6, tokens: 12000, failures: 0, functionCalls: 9, replanCalls: 0,
+    revisions: [], events: [], limitations: [], results: [], receipts: [receipt],
+    evidence: [{ id: receipt.evidenceIds[0], solution: "A", source: "PubChem", kind: "identity",
+      title: "Ethanol", url: "https://pubchem.ncbi.nlm.nih.gov/compound/702", excerpt: "CID 702",
+      retrievedAt: new Date().toISOString() }],
+    resume: { model: "gemini-3.5-flash-lite", end: deadline, attempts: 6,
+      gap: { trigger: "scope", input: "a", receipt, choices: ["niosh"] } },
+  };
+  const fetchMock = vi.fn(async () => Response.json({ usageMetadata: { totalTokenCount: 100 },
+    candidates: [{ finishReason: "STOP", content: { role: "model", parts: [
+      { text: JSON.stringify({ require: "niosh", input: "a" }) },
+    ] } }] }));
+  vi.stubGlobal("fetch", fetchMock);
+  const saved: string[] = [];
+  await nativeLoop({ AGENT_API_KEY: "fixture-only" }, input, goalFor(input), graph, { a: "pubchem", b: "pubchem" },
+    state, nativeLimits, new Set(["local", "pubchem", "cdc"]), new Set(graph.steps.map(s => s.id)),
+    deadline, true, async (_, boundary) => { saved.push(boundary); });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(state.calls).toBe(7);
+  expect(state.revisions[0]).toMatchObject({ graph, research: { a: "occupational", b: "pubchem" } });
+  expect(state.resume?.required).toEqual({ require: "niosh", input: "a" });
+  expect(saved.slice(-2)).toEqual(["revision_saved", "waiting"]);
 });
