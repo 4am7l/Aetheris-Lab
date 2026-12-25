@@ -622,7 +622,7 @@ it.each(["interpreted","malformed","legacy"])("researches both identities on a r
     b:{...sample.b,name:"Beta",formula:"H2O"}});
   const steps=["a","b"].map((input,i)=>({id:"s"+(i+1),capability:"inspect",input,dependencies:[],...capabilities.inspect}));
   const turns=[["inspect","inspect"],["pubchemIdentity","pubchemIdentity"],["finish"]];
-  const reasoning="The abstract reports heat release. This may imply warming. Final temperature remains uncertain because composition and concentration may differ.";
+  const reasoning="Physical state matches. The abstract reports heat release. This may imply warming. Final temperature remains uncertain because composition and concentration may differ.";
   let calls=0, reads=0, context="";
   vi.stubGlobal("fetch",async(url:string,init:RequestInit)=>{
     if (url.includes("/property/")) {

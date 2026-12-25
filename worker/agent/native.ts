@@ -262,7 +262,8 @@ export async function nativeLoop(config: AIConfig, input: RequestInput, goal: Ag
         process = z.enum(processes).safeParse(mixtureResult).data;
         if (conditions) {
           const candidate = interpretation.safeParse(mixtureResult).data;
-          if (candidate && interpret(state.joint?.research,candidate)) analysis = candidate;
+          const distinct=session.matches.get("a")?.record.CID!==session.matches.get("b")?.record.CID;
+          if (candidate && interpret(state.joint?.research,candidate,input,distinct)) analysis = candidate;
         }
         args = original;
       }

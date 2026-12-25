@@ -102,11 +102,14 @@ export function mixtureConclusion(input: RequestInput, report: PreliminaryReport
     "Conflicting evidence or input data prevent a reliable prediction. " + (chlorine?"Toxic chlorine gas (Cl₂) may be released. ":"") + hazards.en + " " + action.en,
     "يمنع التعارض في الأدلة أو البيانات التنبؤ الموثوق بالنتيجة. " + (chlorine?"قد ينطلق غاز الكلور السام (Cl₂). ":"") + hazards.ar + " " + action.ar);
   const finding = observed(report.research);
-  const analysis = interpret(report.research,interpretation);
+  const options = candidates(input,m);
+  const analysis = a && b && !m.unresolved && present(input.a) && present(input.b)
+    ? interpret(report.research,interpretation,input,a.cid!==b.cid && !options.size && m.support==="insufficient" && !finding)
+    : undefined;
+  const sample = analysis?.scope==="samples" ? analysis : both("","");
   if (finding && a && b && !m.unresolved && present(input.a) && present(input.b)) {
     const primary = analysis?.scope==="pair" ? analysis : finding;
     const warning = m.support==="interaction" ? outcome : both("","");
-    const options=candidates(input,m);
     const caution=options.get("acidOrganic") ?? options.get("oxidation");
     const citation = " (PMID "+primary.url.split("/").at(-1)+")";
     return both(
@@ -134,17 +137,22 @@ export function mixtureConclusion(input: RequestInput, report: PreliminaryReport
     analysis.ar+" لا يكفي ذكر الموضوع لإثبات النتيجة. ") : unavailable ? both(
     "Joint literature was unavailable. The expected behavior has not been confirmed for these samples. ",
     "تعذّر استرجاع الدراسات المشتركة. لم يُؤكَّد السلوك المتوقع لهاتين العينتين. ") : both("","");
-  const options = candidates(input,m);
   // Reject an unsupported model choice. The admin reader can still summarize the saved evidence.
   if (selection && !options.has(selection) && m.support!=="interaction") return;
   const chosen = selection && options.get(selection);
   const result = options.get("acidOrganic") ?? options.get("acidCarbonate") ?? chosen ?? options.values().next().value;
   if (result && m.support==="interaction") return both(
-    [result.en,outcome.en,hazards.en,action.en].join(" "),[result.ar,outcome.ar,hazards.ar,action.ar].join(" "));
+    [result.en,sample.en,outcome.en,hazards.en,action.en].filter(Boolean).join(" "),[result.ar,sample.ar,outcome.ar,hazards.ar,action.ar].filter(Boolean).join(" "));
+  if (result && options.has("heatTransfer") && analysis?.scope==="samples" && analysis.heat) return both(
+    sample.en+" "+lead.en+"Reaction products remain unverified. Check thermal and pressure hazards. Keep separate pending specialist review.",
+    sample.ar+" "+lead.ar+"لم تُثبت نواتج التفاعل. تحقّق من مخاطر الحرارة والضغط وأبقِ المادتين منفصلتين لحين مراجعة مختص.");
   if (result) return both(
-    result.en + " "+lead.en+"Keep separate pending specialist review.",
-    result.ar + " "+lead.ar+"أبقِ المادتين منفصلتين لحين مراجعة مختص.");
+    [result.en,sample.en,lead.en.trim(),"Keep separate pending specialist review."].filter(Boolean).join(" "),
+    [result.ar,sample.ar,lead.ar.trim(),"أبقِ المادتين منفصلتين لحين مراجعة مختص."].filter(Boolean).join(" "));
   if (m.support === "insufficient" && !m.unresolved && !report.research?.records.some(r => r.observation === "reaction-observed")) {
+    if (sample.en) return both(
+      [sample.en,lead.en.trim(),"A reaction cannot be confirmed or excluded. Keep separate pending review."].filter(Boolean).join(" "),
+      [sample.ar,lead.ar.trim(),"لا يمكن تأكيد التفاعل أو استبعاده. أبقِ المادتين منفصلتين لحين المراجعة."].filter(Boolean).join(" "));
     const gap = m.narrative.missing;
     return both(
       (a && b ? a.name+" + "+b.name+". " : "")+
